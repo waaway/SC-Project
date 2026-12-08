@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AlertCircle, ArrowDownToLine, Check, CheckCircle2, ClipboardList, FileText, LoaderCircle, Plus, RefreshCw, Save, ShieldCheck, Sparkles } from "lucide-react";
 import "./audit-workflow.css";
 
@@ -41,9 +41,12 @@ function Field({ label, value, onChange, required, multiline = false, placeholde
   return <label className="audit-field">{label}{required && <span>Required</span>}<Tag required={required} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder}/></label>;
 }
 
-export default function AuditWorkspace({ userRole, userId }) {
+export default function AuditWorkspace({ userRole, userId, initialProjectId = "", onProjectChange }) {
   const [projects, setProjects] = useState([]);
   const [projectId, setProjectId] = useState("");
+  useEffect(() => {
+    if (projects.some(project => project.id === initialProjectId)) setProjectId(initialProjectId);
+  }, [initialProjectId, projects]);
   const [workspace, setWorkspace] = useState(null);
   const [briefDraft, setBriefDraft] = useState(emptyBrief);
   const [findingDraft, setFindingDraft] = useState(emptyFinding);
@@ -63,16 +66,19 @@ export default function AuditWorkspace({ userRole, userId }) {
       if (!alive) return;
       const rows = Array.isArray(data.projects) ? data.projects : [];
       setProjects(rows);
-      if (rows.length) setProjectId(rows[0].id);
+      if (rows.length) setProjectId(rows.find(row => row.id === initialProjectId)?.id || rows[0].id);
     }).catch(e => { if (alive) setError(e.message); }).finally(() => { if (alive) setLoadingProjects(false); });
     return () => { alive = false; };
   }, []);
 
+  const workspaceRequest = useRef(0);
   const loadWorkspace = async id => {
+    const request = ++workspaceRequest.current;
     if (!id) { setWorkspace(null); return; }
     setLoadingWorkspace(true); setError(""); setNotice(""); setAiConsent(false); setEditingId(null); setFindingDraft(emptyFinding);
     try {
       const data = await readResponse(await fetch(`/api/audit/projects/${encodeURIComponent(id)}`));
+      if (request !== workspaceRequest.current) return;
       setWorkspace(data);
       const brief = data.brief;
       setBriefDraft(brief ? {
@@ -83,12 +89,12 @@ export default function AuditWorkspace({ userRole, userId }) {
         auditStart: brief.audit_start || "",
         auditEnd: brief.audit_end || "",
         sourceReference: brief.source_reference || ""
-      } : emptyBrief);
-    } catch (e) { setError(e.message); setWorkspace(null); }
-    finally { setLoadingWorkspace(false); }
+      } : {...emptyBrief, serviceName:data.intake?.service_name||"", projectScope:data.intake?.scope_of_work||"", sourceReference:data.intake?.scope_of_work?"Project Scope of Work":""});
+    } catch (e) { if (request === workspaceRequest.current) { setError(e.message); setWorkspace(null); } }
+    finally { if (request === workspaceRequest.current) setLoadingWorkspace(false); }
   };
 
-  useEffect(() => { loadWorkspace(projectId); }, [projectId]);
+  useEffect(() => { loadWorkspace(projectId); return () => { workspaceRequest.current++; }; }, [projectId]);
 
   const refresh = () => loadWorkspace(projectId);
   const saveBrief = async e => {
@@ -194,7 +200,7 @@ export default function AuditWorkspace({ userRole, userId }) {
     {error && <div className="auth-error audit-alert"><AlertCircle size={16}/><span>{error}</span></div>}
     {notice && <div className="audit-success"><CheckCircle2 size={16}/><span>{notice}</span></div>}
     {loadingProjects ? <div className="empty-state"><LoaderCircle className="spin" size={22}/><b>Loading accessible projects...</b></div> : projects.length === 0 ? <div className="notice"><ShieldCheck size={18}/><div><b>No accessible projects</b><p>Create a project or ask an administrator to assign you access before using the audit workspace.</p></div></div> : <>
-      <div className="audit-project-picker panel"><label htmlFor="audit-project-select">Project</label><select id="audit-project-select" value={projectId} onChange={e => setProjectId(e.target.value)}>{projects.map(p => <option key={p.id} value={p.id}>{p.name} · {p.client} · {p.id}</option>)}</select><button className="secondary-button" onClick={refresh} disabled={loadingWorkspace}><RefreshCw size={14}/> Refresh</button></div>
+      <div className="audit-project-picker panel"><label htmlFor="audit-project-select">Project</label><select id="audit-project-select" disabled={saving||generating} value={projectId} onChange={e => { setProjectId(e.target.value); onProjectChange?.(e.target.value); }}>{projects.map(p => <option key={p.id} value={p.id}>{p.name} · {p.client} · {p.id}</option>)}</select><button className="secondary-button" onClick={refresh} disabled={loadingWorkspace}><RefreshCw size={14}/> Refresh</button></div>
       {loadingWorkspace ? <div className="empty-state"><LoaderCircle className="spin" size={22}/><b>Loading project audit data...</b></div> : workspace && <>
         <section className="panel audit-panel">
           <div className="panel-heading"><div><h3>Project Brief</h3><p>Brief changes clear its confirmation and require a fresh review.</p></div><span className={`audit-state ${briefApproved ? "confirmed" : "pending"}`}>{briefApproved ? <Check size={13}/> : <AlertCircle size={13}/>} {briefApproved ? "Confirmed" : "Needs confirmation"}</span></div>
@@ -230,7 +236,7 @@ export default function AuditWorkspace({ userRole, userId }) {
           <div className="panel-heading"><div><h3>Generate Document Draft</h3><p>Uses the confirmed brief and confirmed findings for this project.</p></div><Sparkles size={17}/></div>
           <div className="audit-form">
             <div className="audit-grid two"><label className="audit-field">Document type<select value={documentType} onChange={e=>setDocumentType(e.target.value)}><option value="audit_report">Audit Report</option><option value="close_summary">Closing Meeting Summary</option><option value="car_register">CAR Drafts</option></select></label><div className="audit-readiness"><b>Ready to draft</b><span>{briefApproved ? "Brief confirmed" : "Confirm the brief"} · {confirmedCount} confirmed findings</span></div></div>
-            <label className="audit-consent"><input type="checkbox" checked={aiConsent} onChange={e=>setAiConsent(e.target.checked)}/><span>I confirm this project data is approved for processing by the configured AI provider to draft this document.</span></label>
+            <label className="audit-consent"><input type="checkbox" checked={aiConsent} onChange={e=>setAiConsent(e.target.checked)}/><span>I confirm this project data may be processed by the local AI model on this device. It will not be sent to a cloud AI provider.</span></label>
             <div className="audit-actions"><button className="primary-button" type="button" onClick={generateDocument} disabled={generating || !aiConsent || !briefApproved || confirmedCount === 0}><Sparkles size={14}/>{generating ? "Generating..." : `Generate ${docLabels[documentType]}`}</button><small>The AI will receive the approved brief and confirmed findings for the selected project.</small></div>
           </div>
         </section>

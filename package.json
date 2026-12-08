@@ -7,9 +7,12 @@
     "dev": "node server.js",
     "build": "vite build",
     "preview": "NODE_ENV=production node server.js",
-    "start": "NODE_ENV=production node server.js"
+    "start": "NODE_ENV=production node server.js",
+    "test": "node --test"
   },
   "dependencies": {
+    "@napi-rs/canvas": "0.1.80",
+    "@xmldom/xmldom": "0.8.15",
     "bcryptjs": "^3.0.3",
     "docx": "^9.15.0",
     "exceljs": "^4.4.0",
@@ -34,6 +37,6 @@
     "uuid": "^11.1.1"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.5"
   }
 }

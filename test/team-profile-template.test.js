@@ -1,0 +1,21 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import JSZip from "jszip";
+import {DOMParser} from "@xmldom/xmldom";
+import {exportTeamProfileTemplate} from "../server/team-profile-template.js";
+test("Team Profile uses source cover and selected current profile only; preserves image links and TOC",async()=>{
+  const pixel=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/XgAAAABJRU5ErkJggg==","base64");
+  const buffer=await exportTeamProfileTemplate({project:{id:"FIXTURE-TP",name:"New service",client:"New customer"},plan:{prepared_by:"New preparer"},team:[{display_name:"New Staff",role_title:"Internship",biography:"Current biography",education:"Current education",experience:"Current experience",skills:["Current skill"],qualifications:"Current certification",certificates:[{original_name:"test.png",bytes:pixel}]}]});
+  const z=await JSZip.loadAsync(buffer,{checkCRC32:true});
+  const parse=async p=>new DOMParser().parseFromString(await z.file(p).async("string"),"application/xml");
+  const d=await parse("word/document.xml"),rels=await parse("word/_rels/document.xml.rels");
+  const t=Array.from(d.getElementsByTagName("w:t")).map(n=>n.textContent).join(" ");
+  for(const v of ["New customer","FIXTURE-TP","New preparer","NEW STAFF","Current biography","Current education","Current experience","Current skill","Current certification"])assert.ok(t.includes(v),v);
+  assert.doesNotMatch(t,/Empyrion Digital|PRAME SRIRUNGTHUM|JAY-BERNIE|SC202512-03-ECQSG/i);
+  const ids=new Set(Array.from(rels.getElementsByTagName("Relationship")).map(r=>r.getAttribute("Id")));
+  for(const el of Array.from(d.getElementsByTagName("*")))for(const a of Array.from(el.attributes||[]))if(a.namespaceURI==="http://schemas.openxmlformats.org/officeDocument/2006/relationships")assert.ok(ids.has(a.value),a.value);
+  assert.equal(Object.keys(z.files).filter(p=>p.startsWith("word/media/team-profile-")).length,1);
+  assert.ok(z.file("word/media/image1.jpeg"));assert.ok(z.file("word/media/image3.png"));
+  assert.match(await z.file("word/document.xml").async("string"),/PAGEREF _TeamProfile1/);
+  assert.ok(!Object.keys(z.files).some(p=>p.startsWith("customXml/")));
+});
