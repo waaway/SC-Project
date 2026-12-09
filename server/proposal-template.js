@@ -117,8 +117,6 @@ function replaceParagraphText(paragraph,value) {
     if(first){first=false;return wordText;}
     return '<w:t'+attrs+'></w:t>';
   });
-  next=next.replace(/<w:pPr\b([^>]*)>([\s\S]*?)<\/w:pPr>/i,(_all,attrs,inner)=>'<w:pPr'+attrs+'>'+inner.replace(/<w:highlight\b(?=[^>]*\bw:val=["']yellow["'])[^>]*\/?\s*>/gi,"")+'</w:pPr>');
-  next=next.replace(/<w:highlight\b(?=[^>]*\bw:val=["']yellow["'])[^>]*\/?\s*>/gi,"");
   return next;
 }
 
@@ -197,7 +195,7 @@ export async function exportTechnicalProposalDocx(fields = []) {
           firstRunInGroup = false;
           return run;
         }
-        const replacement = replaceRunText(run, firstRunInGroup ? values.get(activeGroupId) : "", true);
+        const replacement = replaceRunText(run, firstRunInGroup ? values.get(activeGroupId) : "", false);
         firstRunInGroup = false;
         return replacement;
       }

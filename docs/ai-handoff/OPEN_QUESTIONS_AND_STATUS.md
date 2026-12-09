@@ -119,6 +119,7 @@ Task-level updates — add a row when a task leaves TODO:
 
 ## 4. Progress log (append-only, newest last)
 
+
 - **2026-11-09 · implementation session 1.** Product owner confirmed MVP=SOW → Manload, internal SC users, hybrid AI, Qwen3.5-9B + BGE-M3 via LM Studio, both Onsite/Offsite sheets, and central People Directory. Added docs/ai-handoff/DECISIONS.md and WORK_LOG.md. Runtime declaration updated to Node >=22.5 and .nvmrc pinned to 22.5.0. Added node:test script and initial loopback-only LM Studio gateway. Replaced all three OpenAI API call sites in server.js with the local gateway, updated AI status and consent UI, and documented local configuration. Added tests for loopback protection, chat, embeddings and model status. npm test and npm run build pass; grep confirms no api.openai.com endpoint or OPENAI key references remain in server.js, README, .env.example or src. Qwen3.5-9B Q4_K_M download is running; BGE-M3 Q8_0 download will follow. Live model smoke test and prompt tuning remain. Cloud AI remains disabled pending approval; no project data may leave local processing. No secrets, databases or client files opened; nothing committed.
 
 - **2026-11-09 · session 1 (cut off by a usage limit).** Read repo overview and README; read the sample documents of workflow steps 1–10 (6.2 audit note is a scanned PDF, skimmed visually; the 10.x masters were read for structure and placeholders). Wrote `README.md`, `WORKFLOW_AND_DATA_FLOW.md`, `ARCHITECTURE_LOCAL_AI.md`, `STEP1_SOW_TO_MANLOAD.md`, `ROADMAP.md`. This file was not reached.
@@ -198,3 +199,67 @@ Final native Excel validation: opened SC-26-99DBBA-timeline-template-final.xlsx 
 
 2026-11-30 — Manload now puts optional intake details behind disclosures and provides a mobile shortcut to team columns. Improved worksheet editing, focus states and action layout. Proposal generation precedes supporting exports, explains missing source data, and exposes eligible review actions. Manload generation reserves role matches before positional fallback and persists team slots with estimates atomically. Synthetic authenticated Chromium checks covered Dashboard, Projects, Manload, Proposal, Team Profile, Kick-off and Audit Checklist at 1440 and 390 px in both themes without page overflow. Verified mobile team navigation, adding an empty slot and switching sheets. Local-AI-unavailable API fixture returned 5/5 recommended slots and 69.5 MD. 76 tests, build and diff check passed. Native Office layout and live model matching were not rechecked in this pass.
 2026-11-30 — Projects shows one green New project action in the page heading. Chromium verified a single visible button opens the intake form at 390 and 1440 px.
+
+- **2026-12-09 · Manload consolidation.** The Manload UI and exported workbook now use one Manload Plan & Tracking sheet. Legacy two-sheet workbooks remain importable; M-Onsite values take precedence and missing cells fall back to M-Offsite, avoiding duplicate effort. The single-sheet XLSX parser supports new exports. Synthetic unit coverage added; export against the protected reference workbook was not run.
+
+- **2026-12-09 · Team Profile levels.** Team Profile create/edit now require a level; roles used in Manload include it, and the selector skips profiles without a level. All 8 existing directory records received a level based on role and profile evidence. Targeted level tests and build passed.
+
+- **2026-12-09 · Team Profile deletion.** Added a confirmed permanent delete action for directory members. Certificate metadata cascades with the profile and certificate image files are removed; existing project team snapshots are preserved. Synthetic SQLite cascade test, build, syntax checks and diff check passed.
+
+- **2026-12-09 · Team Profile edit context.** Edit drafts are pinned to the member whose Edit profile action opened the form. Switching to another member asks before discarding changed fields, preventing a draft from being saved onto the wrong profile. Tests and build passed.
+
+- **2026-12-09 · Team Profile optional fields.** Add/Edit now include Languages, persisted in people.languages_json. Professional summary, education, experience, languages, skills, certifications and certificate images are optional; only name, role and level are required to create a profile. Targeted tests and build passed.
+
+- **2026-12-09 · Add form visibility.** Add Team Member opens with the optional Professional details expanded so all fields are immediately visible. Tests and build passed.
+
+- **2026-12-09 · Role entry.** Professional Role now offers existing titles as suggestions and accepts a new typed title in both Add and Edit. Tests and build passed.
+
+- **2026-12-09 · Team Profile example alignment.** Add/Edit and profile detail sections now use the supplied example's headings: Profile, Educational Qualifications, Projects Experience, Skills and Certification. Removed Languages from the Team Profile interface; legacy stored language values remain untouched. Updated the focused draft assertion. Verification not run in this pass.
+
+- **2026-12-09 · Numeric Team Profile levels.** Add/Edit now accept only positive numeric levels 1–999 and the server rejects letters, decimals, zero and prefixed text. Existing directory values were normalized to numeric values; invalid letter-only entries were assigned level 1. Manload matching skips invalid legacy values. Verification not run in this pass.
+
+- **2026-12-09 · Create New Project workflow.** Project intake now saves the project and Scope of Work first, then shows a review step with project details and TOR extraction status. The user explicitly starts Manload generation and opens the worksheet after generation succeeds. Verification not run in this pass.
+
+- **2026-12-09 · Manload team assignment.** Added clear Team Member and Position / Role labels to the Manload team columns and required both selections on every slot before finalizing to Proposal. Incomplete assignments can still be saved as a draft. Verification not run in this pass.
+
+- **2026-12-09 · Manload Team Member generation.** Generation now supplements verified AI matches with role/level-ranked active Team Profile suggestions, so blank slots receive names when eligible profiles are available. Added a recovery action to fill blanks on an existing Manload draft while preserving allocations. Suggestions remain editable and require human review before finalization. Verification not run in this pass.
+
+- **2026-12-09 · Proposal template alignment.** Proposal exports now retain the original yellow review highlights in Word and Org Chart fields, use the supplied Org Chart PPTX as the base template, align project-management wording with Manload phases, and fit generated table rows to their content. The generated proposal pack was reviewed in rendered pages. Focused proposal tests passed (10/10), syntax checks and `git diff --check` passed. Proposal content is assembled deterministically from saved project/Manload data; the current export path does not draft content with AI.
+
+- **2026-12-09 · Proposal web workflow.** Opening a newly generated draft now moves focus to that revision. Editable fields are marked in yellow, saved source fields can be expanded for reference, and the draft offers one download for all three synchronized files. The page points to Timeline when dates need completion. The frontend build and focused Proposal export checks passed (10/10).
+
+- **2026-12-09 · Proposal review UX.** The editor shows one saved revision and section at a time, with compact fields, yellow cues for values needing confirmation, and grouped download actions. Verified section switching and layout in Chrome with anonymous fixtures at wide and narrow widths. Office template highlights remain intact.
+
+- **2026-12-09 · Manload generation feedback and team assignment.** Intake shows elapsed time during generation, followed by time waiting on the local model and reported input/output token totals across Manload calls. Missing or partial usage is explicit. Manload continues with grounded deterministic extraction after an unusable model retry. New generation and the existing worksheet recovery action use the same role-aware assignment logic and retain named members. Focused regression checks passed (28/28), with further anonymous cases for partial token totals, role matching and invalid-retry recovery.
+
+- **2026-12-09 · Manload live progress and result review.** Project intake now displays server-reported stages for preparing the plan, extracting Scope/TOR, estimating, matching staff and saving. An opt-in incremental response preserves the existing JSON API for other callers. The completed review explains the estimate source, reference versus planned effort by phase and reasons for individual assignments or blank slots. Onsite and offsite effort are calculated from the merged worksheet allocations. The frontend build passed, focused Manload tests passed (10/10), and anonymous fixtures covered streamed progress and error handling, deduplicated totals and team reasons.
+
+- **2026-12-09 · Evidence-based Manload activity sizing.** Local AI compares each reference activity with Scope/TOR and proposes bounded effort bands tied to a verified source quote. The server rejects unsupported or conflicting proposals, separates unpriced scope, and routes explicit repeat deliveries detected in English or Thai to manual estimation. Valid activity adjustments are rounded once per activity and distributed across the merged worksheet without duplication. The result shows before/after totals and evidence by activity, and records the rationale in Manload assumptions. A local model run exposed an undersized repeat-work suggestion, and replay with the final validation correctly moved it to review. Focused checks passed (33/33), and the frontend build passed. Real project actuals have not been used to calibrate the bands.
+
+- **2026-12-09 · Compact Manload result.** The estimate and staffing explanation is collapsed by default under “View estimate and team details.” Completion, totals and workspace actions stay visible.
+
+- **2026-12-09 · Independent Manload disclosures.** “Why this estimate?” and “Why this team?” each open independently and start collapsed beneath the result summary.
+
+- **2026-12-09 · Manload table layout.** The browser worksheet fills its available width, keeps a horizontal scroll area for narrow screens or many members, and wraps activity descriptions and selected team labels. Blue header and phase surfaces, paired allocation columns and green totals replace the high-saturation worksheet colors. Verified in Chrome with anonymous four-member desktop, narrow viewport and ten-member cases.
+
+- **2026-12-09 · Suggest team members in draft slots.** The worksheet can request Team Profile suggestions for empty slots before saving, including newly added slots with no role selected. Suggestions fill only empty cells and retain draft allocations. An inline message explains failures or offers Save Tracking when there are suggestions to review. The legacy saved-slot operation remains supported. A Chrome fixture verified adding a slot, requesting suggestions and retaining existing assignments and hours.
+
+- **2026-12-09 · Shared web dialogs.** Intake, project details, confirmations and sign out now use one themed dialog frame with keyboard dismissal, initial focus on Cancel for confirmations and focus return to the invoking control. Browser-native confirmation and alert calls were replaced. A Chrome fixture confirmed cancel, Escape, focus return and acceptance for removing a draft team member.
+
+- **2026-12-09 · Save Tracking keeps position.** Workspace data refreshes without unmounting the Manload worksheet, and the saved message appears next to the button. A delayed Chrome fixture verified the table remains mounted and the Save Tracking button stays in the same viewport position during and after save.
+
+- **2026-12-09 · Manload download filename.** Downloaded Manload workbooks now use the saved Manload/project code and customer name in `{code}-{customer}-Manload-V1.0.xlsx`; the client uses the server-provided filename so the saved link and browser download agree.
+
+- **2026-12-09 · Proposal exports.** Removed the combined Proposal Pack download and its ZIP export route. The Proposal page and visible document labels use “Proposal” and download the Word document; Organization Chart and Timeline remain available as separate exports.
+
+- **2026-12-09 · Manload example export.** Hid the legacy “Export with Example template” panel from the Manload page because it duplicated the saved Manload workbook export and could produce a manually edited copy separate from the current plan.
+
+- **2026-12-09 · Timeline controls.** Confirmed the Project start date field and activity date cells are enabled. Generate is disabled until a start date is entered; Save waits for a date edit and Export waits for valid dates on every activity. Added a direct hint beside the controls explaining these conditions. Verified the date field enables Generate and restored the saved blank value without saving any schedule changes. Frontend build passed.
+
+- **2026-12-09 · Timeline default start date.** The Project start date now defaults to today in local time when no Manload activity date exists, and retains the earliest saved activity date when one exists. The proposed schedule can be generated immediately and remains editable before saving.
+
+- **2026-12-09 · Proposal workflow order.** Moved Timeline and individual exports ahead of Create Proposal Draft and Proposal Drafts, so users set and save schedule dates before generating and reviewing a draft.
+
+- **2026-12-09 · Consistent generated-download names.** Manload, Timeline, Proposal, Organization Chart, Team Profile, Kick-off and other generated Office exports now use `{project-code}-{customer-name}-{document}-V1.0.ext`. Browser download links read the filename returned by the server; locally generated Markdown drafts use the same pattern. Imported source files keep their original filenames. Verified the Timeline link resolves to `SC123456-ECQ-Timeline-V1.0.xlsx`.
+- **2026-12-09 · Proposal Organization Chart follows Manload.** The generated Organization Chart keeps the reference template’s pastel boxes, black connectors and yellow highlights, while repositioning the Project Manager, combined Assistant levels and assigned specialist roles so the layout has no unused sample boxes. Proposal drafts remain snapshots; create a fresh draft after changing Manload.
+- **2026-12-09 · Flexible Organization Chart exports.** Organization Charts continue to start from the supplied reference PPTX. The approved six-role roster keeps its familiar placement; other team sizes and role mixes now reflow into centered rows of the same styled cards, with connectors and slide height adjusted to fit. A Project Manager is placed above the team when assigned; all remaining assigned members use their Manload role titles. Unassigned Team Profiles are excluded.

@@ -1,4 +1,5 @@
 const dayMs = 86_400_000;
+import { mergeManloadWorksheetAllocations } from "../shared/manload.js";
 
 function dateValue(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
@@ -21,22 +22,20 @@ export function workingDaysBetween(startDate, endDate) {
 }
 
 export function planningWorksheet(deliveryMode) {
-  return deliveryMode === "Offsite" ? "offsiteSheet" : "onsiteSheet";
+  return "onsiteSheet";
 }
 
 export function planningTask(phase, team, sheet) {
   let allocations;
   try { allocations = JSON.parse(phase.member_allocations || "{}") || {}; }
   catch { allocations = {}; }
+  allocations = mergeManloadWorksheetAllocations(allocations);
   const totals = bucket => Object.values(bucket || {}).reduce((sum, days) => ({
     onsiteDays: sum.onsiteDays + Number(days?.onsiteDays || 0),
     offsiteDays: sum.offsiteDays + Number(days?.offsiteDays || 0)
   }), { onsiteDays: 0, offsiteDays: 0 });
-  const hasSeparateDays = ["onsiteSheet", "offsiteSheet"].some(key => {
-    const total = totals(allocations[key]);
-    return total.onsiteDays > 0 || total.offsiteDays > 0;
-  });
-  const bucket = hasSeparateDays ? allocations[sheet] : allocations.legacyShared;
+  const hasSeparateDays = Object.values(allocations.onsiteSheet || {}).some(days => Number(days?.onsiteDays || 0) + Number(days?.offsiteDays || 0) > 0);
+  const bucket = hasSeparateDays ? allocations.onsiteSheet : allocations.legacyShared;
   const days = totals(bucket);
   const hasDays = days.onsiteDays > 0 || days.offsiteDays > 0;
   const teamAllocations = team.flatMap(member => {
@@ -63,7 +62,7 @@ export function unassignedAllocationTasks(phases,team,sheet){
   const assigned=new Set(team.filter(m=>String(m.display_name||"").trim()&&String(m.role_title||"").trim()).map(m=>String(m.id)));
   return phases.filter(phase=>{
     let allocation;try{allocation=JSON.parse(phase.member_allocations||"{}");}catch{return true;}
-    const separated=["onsiteSheet","offsiteSheet"].some(k=>Object.values(allocation[k]||{}).some(v=>Number(v?.onsiteDays||0)+Number(v?.offsiteDays||0)>0));
-    return Object.entries(separated?allocation[sheet]||{}:allocation.legacyShared||{}).some(([id,v])=>!assigned.has(id)&&Number(v?.onsiteDays||0)+Number(v?.offsiteDays||0)>0);
+    allocation=mergeManloadWorksheetAllocations(allocation);
+    return Object.entries(allocation.onsiteSheet||{}).some(([id,v])=>!assigned.has(id)&&Number(v?.onsiteDays||0)+Number(v?.offsiteDays||0)>0);
   }).map(t=>t.phase_code);
 }

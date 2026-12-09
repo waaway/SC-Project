@@ -3,12 +3,12 @@ import { exportAuditPlanTemplate } from "./audit-plan-template.js";
 import { exportKickoffTemplate } from "./kickoff-template.js";
 import { exportTeamProfileTemplate } from "./team-profile-template.js";
 import { exportTimelineTemplate } from "./timeline-template.js";
+import { exportOrganizationChartTemplate } from "./organization-chart-template.js";
 import ExcelJS from "exceljs";
 import mammoth from "mammoth";
 import JSZip from "jszip";
 import { PDFParse } from "pdf-parse";
 import pptxgen from "pptxgenjs";
-import { organizationLayout } from "./proposal-figures.js";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 const execFileAsync = promisify(execFile);
 import { planningTask, planningWorksheet, workingDaysBetween } from "./planning-data.js";
 import { masterTemplateFields } from "../shared/masterTemplateFields.js";
-import { orderManloadTeam, manloadAllocationHeadings, minimumManloadTeamSlots } from "../shared/manload.js";
+import { orderManloadTeam, manloadAllocationHeadings, minimumManloadTeamSlots, mergeManloadWorksheetAllocations } from "../shared/manload.js";
 import {
   Document,
   HeadingLevel,
@@ -754,11 +754,10 @@ async function exportPlanningManload(data) {
   const sections=Array.isArray(data.sections)?data.sections:[];
   const phases=Array.isArray(data.phases)?data.phases:[];
   const allAllocations=phases.map(phase=>{try{return JSON.parse(phase.member_allocations||"{}");}catch{return {};}});
-  if(allAllocations.some(item=>item.legacyShared&&Object.keys(item.legacyShared).length))throw new Error("Some task allocations use the old shared layout. Review and enter allocations separately on both Manload worksheets first.");
+  const normalizedAllocations=allAllocations.map(mergeManloadWorksheetAllocations);
   const generatedDate=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
   const sheetSpecs=[
-    {name:"(First Cert) M-Onsite",key:"onsiteSheet",scope:data.plan.onsite_scope,date:data.plan.onsite_manload_date||data.plan.manload_date||generatedDate},
-    {name:"(First Cert) M-Offsite",key:"offsiteSheet",scope:data.plan.offsite_scope,date:data.plan.offsite_manload_date||data.plan.manload_date||generatedDate}
+    {name:"(First Cert) M-Onsite",key:"onsiteSheet",scope:data.plan.onsite_scope||data.plan.offsite_scope,date:data.plan.onsite_manload_date||data.plan.offsite_manload_date||data.plan.manload_date||generatedDate}
   ];
   for(const spec of sheetSpecs){
     const sheet=workbook.getWorksheet(spec.name);
@@ -827,11 +826,11 @@ async function exportPlanningManload(data) {
       if(item.kind==="section"){
         set(`B${rowNumber}`,item.section.section_name);set(`D${rowNumber}`,Number(item.section.duration_days||0));
       }else{
-        const phaseIndex=phases.indexOf(item.phase),p=item.phase,allocation=allAllocations[phaseIndex][spec.key]||{};
+        const phaseIndex=phases.indexOf(item.phase),p=item.phase,allocation=normalizedAllocations[phaseIndex][spec.key]||{};
         const values=[p.phase_code,p.phase_name,p.payment_terms||"",null,null];
         team.forEach(member=>{const a=allocation[String(member.id)];values.push(a?(a.offsiteDays===""?"":Number(a.offsiteDays||0)):"",a?(a.onsiteDays===""?"":Number(a.onsiteDays||0)):"");});
         values.forEach((value,index)=>{if(index!==3&&index!==4)set(`${sheet.getColumn(index+1).letter}${rowNumber}`,value);});
-        const hasAnyWorksheetAllocation=["onsiteSheet","offsiteSheet"].some(key=>Object.values(allAllocations[phaseIndex][key]||{}).some(a=>Number(a?.offsiteDays||0)!==0||Number(a?.onsiteDays||0)!==0));
+        const hasAnyWorksheetAllocation=Object.values(allocation).some(a=>Number(a?.offsiteDays||0)!==0||Number(a?.onsiteDays||0)!==0);
         set(`E${rowNumber}`,hasAnyWorksheetAllocation?{formula:`SUM(F${rowNumber}:${lastColumnLetter}${rowNumber})`,result:Object.values(allocation).reduce((n,a)=>n+Number(a?.onsiteDays||0)+Number(a?.offsiteDays||0),0)}:Number(p.mandays||0));
       }
     });
@@ -845,6 +844,10 @@ async function exportPlanningManload(data) {
     set(`E${loading}`,{formula:`SUM(F${loading}:${lastColumnLetter}${loading})`});
     set(`B${loading}`,"% Man loading");
   }
+  const obsoleteSheet=workbook.getWorksheet("(First Cert) M-Offsite");
+  if(obsoleteSheet)workbook.removeWorksheet(obsoleteSheet.id);
+  const manloadSheet=workbook.getWorksheet("(First Cert) M-Onsite");
+  if(manloadSheet)manloadSheet.name="Manload Plan & Tracking";
   // Keep the original template's yellow input-cell highlights. Additional
   // team columns inherit the same yellow fill from the template's paired slots.
   const output=await workbook.xlsx.writeBuffer();
@@ -867,8 +870,10 @@ export async function parseManloadWorkbook(base64,{requireMatchingTeamLists=true
   const workbook=new ExcelJS.Workbook();
   try{await workbook.xlsx.load(Buffer.from(encoded,"base64"));}catch{throw new Error("This file could not be read as an Excel workbook.");}
   const required=["(First Cert) M-Onsite","(First Cert) M-Offsite"];
-  if(workbook.worksheets.length!==2)throw new Error("The workbook must contain exactly the two Manload worksheets from the source template.");
-  if(required.some(name=>!workbook.getWorksheet(name)))throw new Error("The workbook must contain both source sheets: (First Cert) M-Onsite and (First Cert) M-Offsite.");
+  const sourceNames=workbook.worksheets.map(sheet=>sheet.name);
+  const singleName="Manload Plan & Tracking";
+  if(workbook.worksheets.length===1&&[singleName,...required].includes(sourceNames[0]))required.splice(0,required.length,sourceNames[0]);
+  else if(workbook.worksheets.length!==2||required.some(name=>!sourceNames.includes(name)))throw new Error("Choose a single Manload Plan & Tracking sheet or the legacy workbook with both M-Onsite and M-Offsite sheets.");
   const scalar=value=>{
     if(value&&typeof value==="object"&&"result" in value)value=value.result;
     else if(value&&typeof value==="object"&&(Object.hasOwn(value,"formula")||Object.hasOwn(value,"sharedFormula")))return "";
@@ -965,7 +970,8 @@ export async function parseManloadWorkbook(base64,{requireMatchingTeamLists=true
       team,sections
     });
   }
-  const [onsite,offsite]=parsedSheets;
+  const onsite=parsedSheets.find(sheet=>sheet.name==="(First Cert) M-Onsite")||parsedSheets.find(sheet=>sheet.name===singleName)||parsedSheets[0];
+  const offsite=parsedSheets.find(sheet=>sheet.name==="(First Cert) M-Offsite")||onsite;
   const identityFields=["customer","projectCode","projectName","serviceName","securityConsultant","revision","preparedBy"];
   const sharedHeader={};
   const headerConflicts=[];
@@ -990,7 +996,7 @@ export async function parseManloadWorkbook(base64,{requireMatchingTeamLists=true
   if(requireMatchingTeamLists&&teamConflicts.length)throw new Error(`The two worksheets contain conflicting team data (${teamConflicts.join("; ")}). Fill missing fields where possible or make conflicting names/roles match before importing.`);
   if(mergedTeam.length>50)throw new Error("The worksheets contain more than 50 team member slots.");
   const structure=sheet=>sheet.sections.map(section=>({name:section.name,durationDays:section.durationDays,tasks:section.tasks.map(task=>({code:task.code,description:task.description,paymentTerms:task.paymentTerms}))}));
-  if(JSON.stringify(structure(onsite))!==JSON.stringify(structure(offsite)))throw new Error("The Phase groups or task rows differ between the two worksheets. They must match because the web stores one shared task list with separate sheet allocations.");
+  if(offsite!==onsite&&JSON.stringify(structure(onsite))!==JSON.stringify(structure(offsite)))throw new Error("The Phase groups or task rows differ between the two worksheets. Make the activity lists match before importing.");
   const allTasks=onsite.sections.flatMap(section=>section.tasks);
   if(allTasks.some(task=>!task.code||!task.description))throw new Error("Every task row must have a Code and Description.");
   const codes=allTasks.map(task=>task.code.trim().toLocaleLowerCase());
@@ -1009,27 +1015,6 @@ function planningCover(pptx,title,data){const slide=pptx.addSlide();slide.backgr
 
 async function exportPlanningPptx(type,data) {
   const pptx=new pptxgen();pptx.layout="LAYOUT_WIDE";pptx.author="SC Control Center";pptx.subject=`Project ${data.project.id}`;pptx.theme={headFontFace:"Aptos Display",bodyFontFace:"Aptos",lang:"en-US"};
-  if(type==="org_chart"){
-    const layout=organizationLayout(data.team.map(m=>({label:m.role_title,value:m.display_name})));
-    pptx.title="Project Organization Chart - "+(data.plan.manload_customer_name||data.project.client);
-    const slide=pptx.addSlide();slide.background={color:"FFFFFF"};
-    const scale=Math.min(12.7/layout.width,6.25/layout.height);
-    const x0=(13.333-layout.width*scale)/2,y0=0.88;
-    slide.addText("PROJECT ORGANIZATION CHART",{x:0.3,y:0.15,w:12.73,h:0.37,fontFace:"Arial",fontSize:19,bold:true,align:"center",margin:0});
-    slide.addText((data.plan.manload_customer_name||data.project.client)+" | "+(data.plan.manload_project_code||data.project.project_code||data.project.id),{x:0.3,y:0.56,w:12.73,h:0.23,fontFace:"Arial",fontSize:11,align:"center",margin:0});
-    for(const l of layout.lines){
-      const x=Math.min(l.x1,l.x2)*scale+x0,y=Math.min(l.y1,l.y2)*scale+y0;
-      slide.addShape(pptx.ShapeType.line,{x,y,w:Math.abs(l.x2-l.x1)*scale,h:Math.abs(l.y2-l.y1)*scale,line:{color:"777777",width:0.8}});
-    }
-    for(const b of layout.cards){
-      const x=x0+(b.x-b.w/2)*scale,y=y0+b.y*scale,w=b.w*scale,h=b.h*scale,header=45*scale;
-      slide.addShape(pptx.ShapeType.roundRect,{x,y,w,h,rectRadius:0.05,line:{color:"777777",width:0.8},fill:{color:"FFFFFF"}});
-      slide.addShape(pptx.ShapeType.roundRect,{x,y,w,h:header,rectRadius:0.05,line:{color:"777777",width:0.8},fill:{color:b.color.slice(1)}});
-      slide.addText(b.role,{x:x+0.05,y:y+0.015,w:w-0.1,h:header-0.03,fontFace:"Arial",fontSize:Math.min(14,22*scale*72),bold:true,align:"center",margin:0,fit:"shrink"});
-      if(b.names.length)slide.addText(b.names.join("\n"),{x:x+0.04,y:y+header+0.02,w:w-0.08,h:h-header-0.04,fontFace:"Arial",fontSize:Math.min(13,21*scale*72),align:"center",margin:0,fit:"shrink"});
-    }
-    return pptx.write({outputType:"nodebuffer"});
-  }
   const title="Project Kick-off";pptx.title=title+" - "+data.project.name;planningCover(pptx,title,data);
   let index=2;
   const textSlide=(heading,label,value)=>{const slide=pptx.addSlide();addPlanningSlideHeader(pptx,slide,heading,index++);slide.addText(label.toUpperCase(),{x:0.75,y:1.25,w:11.8,h:0.28,fontFace:"Aptos",fontSize:11,bold:true,color:"176B78",margin:0});slide.addText(String(value||"[TO BE COMPLETED]").slice(0,4000),{x:0.75,y:1.7,w:11.8,h:4.95,fontFace:"Aptos",fontSize:21,color:"243B53",margin:0.08,valign:"top",fit:"shrink"});return slide;};
@@ -1042,7 +1027,7 @@ async function exportPlanningPptx(type,data) {
     textSlide("Project Timeline","Schedule and milestones",timeline);
     const duration = data.sections?.length ? data.sections.reduce((sum, section) => sum + section.duration_days, 0) : data.plan.planned_duration_days;
     const mandays = tasks.reduce((sum, task) => sum + task.mandays, 0);
-    textSlide("Project Activities","Activities and delivery mode",[data.plan.service_summary,`Phase duration: ${duration ?? "[TO BE COMPLETED]"} days`,`Effort (${sheet === "offsiteSheet" ? "M-Offsite" : "M-Onsite"}): ${mandays} man-days`,`Delivery: ${data.plan.delivery_mode||"[TO BE COMPLETED]"}`,`Departments: ${data.plan.in_scope_departments||"[TO BE COMPLETED]"}`].join("\n\n"));
+    textSlide("Project Activities","Activities and delivery mode",[data.plan.service_summary,`Phase duration: ${duration ?? "[TO BE COMPLETED]"} days`,`Effort (Manload Plan & Tracking): ${mandays} man-days`,`Delivery: ${data.plan.delivery_mode||"[TO BE COMPLETED]"}`,`Departments: ${data.plan.in_scope_departments||"[TO BE COMPLETED]"}`].join("\n\n"));
     textSlide("Project Deliverables","Deliverables",data.plan.deliverables);
     textSlide("Team Profile","Selected project team",data.team.map(m=>`${m.display_name} — ${m.role_title}`).join("\n"));
     textSlide("Project Management Approach","Communication, assumptions and dependencies",[data.plan.communications_language,data.plan.assumptions,data.plan.third_parties].filter(Boolean).join("\n\n"));
@@ -1059,6 +1044,7 @@ export async function exportPlanningProjectDocument(type,data) {
   else if(type==="team_profile")buffer=await exportTeamProfileTemplate(data);
   else if(type==="kickoff")buffer=await exportKickoffTemplate(data);
   else if(type==="audit_plan")buffer=await exportAuditPlanTemplate(data);
+  else if(type==="org_chart")buffer=await exportOrganizationChartTemplate(data);
   else if(type==="proposal"){
     const worksheet=planningWorksheet(data.plan.delivery_mode),tasks=data.phases.map(t=>planningTask(t,data.team,worksheet));
     const totals={worksheet,durationDays:data.sections?.length?data.sections.reduce((n,g)=>n+Number(g.duration_days||0),0):data.plan.planned_duration_days,mandays:tasks.reduce((n,t)=>n+t.mandays,0),onsiteDays:tasks.reduce((n,t)=>n+t.onsite_days,0),offsiteDays:tasks.reduce((n,t)=>n+t.offsite_days,0)};

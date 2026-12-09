@@ -1,3 +1,4 @@
+import { ActionDialog, ConfirmationProvider, ModalFrame, useConfirmation } from "./AppDialog.jsx";
 import ReportProfileForm from "./ReportProfileForm.jsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import AuthGate from "./AuthGate.jsx";
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 import "./styles.css";
 import "./theme.css";
+import "./dialogs.css";
 
 const workflow = [
   { name: "Manload", desc: "Project intake & scope", icon: FolderKanban, tone: "mint" },
@@ -96,9 +98,17 @@ function Status({ value }) {
   return <span className={"status status-" + value.toLowerCase().replaceAll(" ", "-")}><i/>{value}</span>;
 }
 
+function formatProjectCreatedAt(value) {
+  if (!value) return "—";
+  const timestamp = String(value).trim().replace(" ", "T");
+  const date = new Date(/(Z|[+-]\d\d:\d\d)$/i.test(timestamp) ? timestamp : `${timestamp}Z`);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
+}
+
 function ProjectTable({ projects, onOpen, onDelete, loading = false }) {
-  return <div className="table-scroll"><table><thead><tr><th>PROJECT / CLIENT</th><th>WORKFLOW STAGE</th><th>PROGRESS</th><th>OWNER</th><th>DUE DATE</th><th>STATUS</th><th/></tr></thead>
-    <tbody>{projects.map(p => <tr key={p.id} onClick={() => onOpen(p)}><td><div className="project-name"><span className={"project-symbol " + p.tone}><ShieldCheck size={16}/></span><div><b>{p.name}</b><small>{p.project_code || p.id} <i>·</i> {p.client}</small></div></div></td><td className="stage-text">{p.stage}</td><td><div className="progress-cell"><span className="progress-track"><i style={{width: p.progress + "%"}}/></span><small>{p.progress}%</small></div></td><td><div className="owner"><span>{p.initials}</span>{p.owner}</div></td><td className="due-date">{p.due}</td><td><Status value={p.status}/></td><td><div className="project-row-actions">{onDelete&&<button className="row-delete" title={`Delete ${p.name}`} aria-label={`Delete project ${p.name}`} onClick={e=>{e.stopPropagation();onDelete(p);}}><Trash2 size={15}/></button>}<button className="row-more" aria-label={`Open ${p.name}`} onClick={e => {e.stopPropagation();onOpen(p);}}><MoreHorizontal size={17}/></button></div></td></tr>)}</tbody>
+  return <div className="table-scroll"><table><thead><tr><th>PROJECT / CLIENT</th><th>CREATED AT</th><th>WORKFLOW STAGE</th><th>PROGRESS</th><th>OWNER</th><th>DUE DATE</th><th>STATUS</th><th/></tr></thead>
+    <tbody>{projects.map(p => <tr key={p.id} onClick={() => onOpen(p)}><td><div className="project-name"><span className={"project-symbol " + p.tone}><ShieldCheck size={16}/></span><div><b>{p.name}</b><small>{p.project_code || p.id} <i>·</i> {p.client}</small></div></div></td><td className="project-created-at" title="Shown in your local time">{formatProjectCreatedAt(p.created_at)}</td><td className="stage-text">{p.stage}</td><td><div className="progress-cell"><span className="progress-track"><i style={{width: p.progress + "%"}}/></span><small>{p.progress}%</small></div></td><td><div className="owner"><span>{p.initials}</span>{p.owner}</div></td><td className="due-date">{p.due}</td><td><Status value={p.status}/></td><td><div className="project-row-actions">{onDelete&&<button className="row-delete" title={`Delete ${p.name}`} aria-label={`Delete project ${p.name}`} onClick={e=>{e.stopPropagation();onDelete(p);}}><Trash2 size={15}/></button>}<button className="row-more" aria-label={`Open ${p.name}`} onClick={e => {e.stopPropagation();onOpen(p);}}><MoreHorizontal size={17}/></button></div></td></tr>)}</tbody>
   </table>{loading ? <div className="empty-state"><span className="loading-dot"/><b>Loading projects...</b></div> : projects.length === 0 && <div className="empty-state"><Search size={22}/><b>No projects yet</b><span>Create a project to begin populating this workspace.</span></div>}</div>;
 }
 
@@ -108,14 +118,14 @@ function WorkflowGrid({ navigate, allowedPages = [] }) {
 
 function ProjectDetail({ project, onClose, onOpenStage, allowedPages = [] }) {
   if (!project) return null;
-  return <div className="modal-backdrop" onMouseDown={e => e.target === e.currentTarget && onClose()}><div className="modal detail-modal"><div className="modal-heading"><div><small>{project.id}</small><h2>{project.name}</h2><p>{project.client}</p></div><button className="icon-button" onClick={onClose}><X size={17}/></button></div>
-    <div className="detail-metrics"><div><small>Project Code</small><b>{project.project_code || project.id}</b></div><div><small>Service Name</small><b>{project.service_name || "Not set"}</b></div><div><small>Organization</small><b>{project.organization_type === "government" ? "Government" : "Private Sector"}</b></div><div><small>Workflow stage</small><b>{project.stage}</b></div><div><small>Progress</small><b>{project.progress}%</b></div><div><small>Due date</small><b>{project.due}</b></div></div><div className="detail-progress"><span className="progress-track"><i style={{width: project.progress + "%"}}/></span></div><h3>Project workflow</h3>
+  return <ModalFrame className="detail-modal" labelledBy="project-detail-title" onClose={onClose}><div className="modal-heading"><div><small>{project.project_code || project.id}</small><h2 id="project-detail-title">{project.name}</h2><p>{project.client}</p></div><button type="button" className="icon-button" aria-label="Close project details" onClick={onClose}><X size={17}/></button></div>
+    <div className="detail-metrics"><div><small>Project Code</small><b>{project.project_code || project.id}</b></div><div><small>Created At</small><b>{formatProjectCreatedAt(project.created_at)}</b></div><div><small>Service Name</small><b>{project.service_name || "Not set"}</b></div><div><small>Organization</small><b>{project.organization_type === "government" ? "Government" : "Private Sector"}</b></div><div><small>Workflow stage</small><b>{project.stage}</b></div><div><small>Progress</small><b>{project.progress}%</b></div><div><small>Due date</small><b>{project.due}</b></div></div><div className="detail-progress"><span className="progress-track"><i style={{width: project.progress + "%"}}/></span></div><h3>Project workflow</h3>
     <div className="detail-workflow">{workflow.map(w => {const Icon = w.icon; return <div className={"detail-stage " + (w.name === project.stage ? "current" : "")} key={w.name}><Icon size={15}/>{allowedPages.includes(w.name) ? <button className="text-button" type="button" onClick={() => onOpenStage(w.name, project.id)}>{w.name}</button> : <span>{w.name}</span>}{w.name === project.stage ? <small>Current stage</small> : <ChevronRight size={14}/>}</div>;})}</div>
     {project.tor_source_filename && <a className="project-tor-download" href={`/api/projects/${encodeURIComponent(project.id)}/tor`}><FileText size={14}/> Download TOR · {project.tor_source_filename}</a>}
     {project.scope_of_work && <div className="project-scope-summary"><small>Scope of Work</small><p>{project.scope_of_work}</p></div>}
     {allowedPages.some(page=>["Projects","Manload","Proposal","Kick-off","Audit Checklist","Audit Report","Close Meeting","Policy"].includes(page)) && <ProjectDossierWorkspace project={project}/> }
     <div className="modal-note"><LockKeyhole size={14}/> Project data is stored in the local SQLite database.</div><div className="modal-actions"><button className="secondary-button" onClick={onClose}>Close</button></div>
-  </div></div>;
+  </ModalFrame>;
 }
 
 function ModulePage({ name }) {
@@ -171,7 +181,7 @@ function AIAssistantPage() {
     {!configured && <div className="notice ai-setup-notice"><LockKeyhole size={18}/><div><b>Local AI model unavailable</b><p>Start the LM Studio local server and configure LLM_MODEL in the server-side environment. Project data is processed locally and is not sent to a cloud AI provider.</p></div></div>}
     <section className="panel ai-chat-panel">
       <div className="panel-heading ai-chat-heading"><div><h3><Sparkles size={16}/> SC AI Assistant</h3><p>Read-only assistant · No scans or actions are executed</p></div><span className={"ai-status-pill " + (configured ? "configured" : "not-configured")}><i/>{configured ? "Local model connected" : "Local model unavailable"}</span></div>
-      <div className="ai-context-row"><label htmlFor="ai-project-context">Project context</label><select id="ai-project-context" value={projectId} onChange={e=>setProjectId(e.target.value)}><option value="">General security guidance</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name} · {p.id}</option>)}</select><small>Only projects you are authorized to view are listed.</small></div>
+      <div className="ai-context-row"><label htmlFor="ai-project-context">Project context</label><select id="ai-project-context" value={projectId} onChange={e=>setProjectId(e.target.value)}><option value="">General security guidance</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name} · {p.project_code || p.id}</option>)}</select><small>Only projects you are authorized to view are listed.</small></div>
       <div className="ai-message-list" aria-live="polite">
         {messages.length === 0 ? <div className="ai-empty"><span className="ai-empty-icon"><Bot size={26}/></span><h3>How can I help with your SC project?</h3><p>Ask about security concepts, WSTG test planning, scan output, or drafting findings. Verify recommendations before using them in client work.</p><div className="ai-suggestions">{suggestions.map(s=><button key={s} type="button" onClick={()=>setPrompt(s)}>{s}<ChevronRight size={14}/></button>)}</div></div> : messages.map((m,i)=><article key={i} className={"ai-message " + m.role}><span className="ai-message-icon">{m.role === "assistant" ? <Bot size={15}/> : <Users size={15}/>}</span><div><small>{m.role === "assistant" ? "SC AI ASSISTANT" : "YOU"}</small><p>{m.content}</p></div></article>)}
         {busy && <article className="ai-message assistant"><span className="ai-message-icon"><Bot size={15}/></span><div><small>SC AI ASSISTANT</small><p className="ai-thinking"><i/><i/><i/> Thinking...</p></div></article>}
@@ -185,6 +195,7 @@ function AIAssistantPage() {
 }
 
 function AdminAccessPage({ currentUserId, role }) {
+  const confirm = useConfirmation();
   const isAdmin = role === "admin";
   const [data, setData] = useState({users:[],projects:[],pages:[],roles:[]});
   const [roleCatalog, setRoleCatalog] = useState([]);
@@ -247,7 +258,7 @@ function AdminAccessPage({ currentUserId, role }) {
     finally { setRoleSaving(false); }
   };
   const deleteRole = async role => {
-    if(!role||role.is_system||!window.confirm(`Delete role "${role.name}"? This cannot be undone.`)) return;
+    if(!role||role.is_system||!await confirm({title:"Delete role?",description:`“${role.name}” will be deleted permanently.`,confirmLabel:"Delete role",intent:"danger"}))return;
     setNotice(""); setError("");
     try {
       const r=await fetch("/api/admin/roles/"+role.id,{method:"DELETE"});
@@ -269,7 +280,7 @@ function AdminAccessPage({ currentUserId, role }) {
   const deleteUser = async () => {
     const target = data.users.find(u => String(u.id) === String(selectedId));
     if (!target || Number(target.id) === Number(currentUserId) || deleting) return;
-    if (!window.confirm(`Delete user "${target.username}"? This action cannot be undone.`)) return;
+    if(!await confirm({title:"Delete user?",description:`The account “${target.username}” will be deleted permanently.`,confirmLabel:"Delete user",intent:"danger"}))return;
     setDeleting(true); setNotice(""); setError("");
     try {
       const r = await fetch("/api/admin/users/" + encodeURIComponent(selectedId), {method:"DELETE"});
@@ -603,7 +614,12 @@ function App({ user, onLogout, onUserUpdated, theme, onToggleTheme }) {
   </main>
   {showModal && <ProjectIntakeWizard onClose={() => setShowModal(false)} onSave={saveProject} allowedPages={allowedPages} onComplete={(createdProject) => { setShowModal(false); navigate("Manload", createdProject?.id); }}/>}
   {selectedProject && <ProjectDetail onOpenStage={(stage, id) => { setSelectedProject(null); navigate(stage, id); }} project={selectedProject} onClose={() => setSelectedProject(null)} allowedPages={allowedPages}/>}
-  {projectToDelete&&<div className="modal-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget&&!deletingProject){setProjectToDelete(null);setDeleteError("");}}}><section className="modal project-delete-modal" role="dialog" aria-modal="true" aria-labelledby="delete-project-title"><div className="modal-heading"><div><small>PROJECT ADMINISTRATION</small><h2 id="delete-project-title">Delete project?</h2><p>Project “{projectToDelete.name}” ({projectToDelete.id}) will be deleted.</p></div><button className="icon-button" type="button" aria-label="Close delete confirmation" disabled={deletingProject} onClick={()=>{setProjectToDelete(null);setDeleteError("");}}><X size={17}/></button></div><div className="modal-note"><LockKeyhole size={14}/>This permanently deletes its Manload, audit, document, team, and project records.</div>{deleteError&&<div className="db-warning project-delete-error"><LockKeyhole size={14}/>{deleteError}</div>}<div className="modal-actions"><button type="button" className="secondary-button" disabled={deletingProject} onClick={()=>{setProjectToDelete(null);setDeleteError("");}}>Cancel</button><button type="button" className="primary-button project-delete-confirm" disabled={deletingProject} onClick={confirmDeleteProject}><Trash2 size={15}/>{deletingProject?"Deleting…":"Delete project"}</button></div></section></div>}
+  {projectToDelete&&<ActionDialog
+    title="Delete project?"
+    description={`“${projectToDelete.name}” will be permanently deleted along with its Manload, audit, documents and team assignments.`}
+    confirmLabel="Delete project" busyLabel="Deleting…" busy={deletingProject} intent="danger" error={deleteError}
+    onConfirm={confirmDeleteProject} onClose={()=>{setProjectToDelete(null);setDeleteError("");}}
+  />}
   </div>;
 }
 
@@ -643,6 +659,7 @@ function Root() {
   const [authKey, setAuthKey] = useState(0);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
@@ -652,6 +669,7 @@ function Root() {
   const logout = async () => {
     if (loggingOut) return;
     setLoggingOut(true);
+    setLogoutError("");
     try {
       const response = await fetch("/api/auth/logout", {method:"POST"});
       if (!response.ok) throw new Error("Sign out failed. Please try again.");
@@ -660,14 +678,18 @@ function Root() {
       setShowLogoutConfirm(false);
       window.location.reload();
     } catch (error) {
-      window.alert(error.message || "Sign out failed. Please try again.");
+      setLogoutError(error.message || "Sign out failed. Please try again.");
     } finally {
       setLoggingOut(false);
     }
   };
   return <>
-    <AuthGate key={authKey} onAuthenticated={setSession} theme={theme} onToggleTheme={toggleTheme}>{session ? <App user={{...session.user,access:session.access}} onLogout={() => setShowLogoutConfirm(true)} onUserUpdated={setSession} theme={theme} onToggleTheme={toggleTheme}/> : <SessionApp onSession={setSession}/>}</AuthGate>
-    {showLogoutConfirm && session && <div className="modal-backdrop logout-confirm-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!loggingOut)setShowLogoutConfirm(false)}}><section className="modal logout-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="logout-confirm-title"><div className="logout-confirm-icon"><LogOut size={22}/></div><div className="modal-heading logout-confirm-heading"><div><small>SC CONTROL CENTER</small><h2 id="logout-confirm-title">Sign out</h2><p>Are you sure you want to sign out?</p></div><button type="button" className="icon-button" aria-label="Cancel sign out" disabled={loggingOut} onClick={()=>setShowLogoutConfirm(false)}><X size={17}/></button></div><div className="modal-actions"><button type="button" className="secondary-button" disabled={loggingOut} onClick={()=>setShowLogoutConfirm(false)}>Cancel</button><button type="button" className="primary-button logout-confirm-button" disabled={loggingOut} onClick={logout}><LogOut size={15}/>{loggingOut?"Signing out…":"Sign out"}</button></div></section></div>}
+    <AuthGate key={authKey} onAuthenticated={setSession} theme={theme} onToggleTheme={toggleTheme}>{session ? <App user={{...session.user,access:session.access}} onLogout={() => {setLogoutError("");setShowLogoutConfirm(true);}} onUserUpdated={setSession} theme={theme} onToggleTheme={toggleTheme}/> : <SessionApp onSession={setSession}/>}</AuthGate>
+    {showLogoutConfirm&&session&&<ActionDialog
+      title="Sign out?" description="You’ll need to sign in again to access this workspace."
+      confirmLabel="Sign out" busyLabel="Signing out…" icon={LogOut} busy={loggingOut} error={logoutError}
+      onConfirm={logout} onClose={()=>setShowLogoutConfirm(false)}
+    />}
   </>;
 }
 function SessionApp({ onSession }) {
@@ -676,7 +698,7 @@ function SessionApp({ onSession }) {
 }
 const rootElement = document.getElementById("root");
 if (rootElement) {
-  createRoot(rootElement).render(<RuntimeErrorBoundary><Root /></RuntimeErrorBoundary>);
+  createRoot(rootElement).render(<RuntimeErrorBoundary><ConfirmationProvider><Root /></ConfirmationProvider></RuntimeErrorBoundary>);
 } else {
   document.body.innerHTML = '<main style="min-height:100vh;background:#080b12;color:#fff;padding:32px;font-family:system-ui">SC Control Center could not find its application root. Please check index.html.</main>';
 }

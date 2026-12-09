@@ -261,3 +261,29 @@
 - node --check server.js: PASS.
 - git diff --check: PASS.
 - No existing customer project records were changed during implementation. No Git commit made.
+
+2026-12-09 — Consolidated Manload Plan & Tracking into one worksheet in the app and XLSX export. Legacy two-sheet imports remain supported; allocation values prefer M-Onsite and fill missing member/day values from M-Offsite without double counting. Date and scope fields now share one value, and the clear action clears both legacy allocation buckets. Added synthetic regression coverage; workbook export was not opened or visually inspected because its source template is protected reference material.
+
+2026-12-09 — Team Profile now requires a level on create and edit, formats project roles with the level, and excludes unlevelled profiles from Manload selection. Assigned a level to all 8 existing Team Profile records based on their role and the experience/qualification evidence in each profile. Targeted tests and build passed; no names or profile details were added to this log.
+
+2026-12-09 — Added permanent deletion for Team Profile members with an explicit confirmation. The endpoint removes the directory record and cascaded certificate metadata/files; existing project team snapshots remain unchanged. Added a synthetic SQLite cascade test; targeted tests, build, syntax checks and diff check passed.
+
+2026-12-09 — Fixed Team Profile edit context switching: the draft remains bound to its original member, and selecting another member prompts before discarding changed fields. Add Member also resolves an active edit safely. Draft binding tests, targeted tests, build and diff checks passed.
+
+2026-12-09 — Expanded Add/Edit Team Member to capture Languages in addition to summary, education, experience, skills, certifications and certificate images. These details remain optional; only name, role and level are needed to create a profile. Languages are persisted in the existing people.languages_json field. Targeted tests and build passed.
+
+2026-12-09 — The Add Team Member form now opens with optional Professional details expanded so all fields are visible immediately. Targeted tests, build and diff check passed.
+
+2026-12-09 — Professional Role in Add/Edit Team Member now suggests existing role titles while allowing free-text roles. Targeted tests, build and diff check passed.
+
+2026-12-09 — Matched the Team Profile Add/Edit and member detail sections to the supplied example: Profile, Educational Qualifications, Projects Experience, Skills and Certification. Removed Languages from the Team Profile interface and edit draft; existing stored values are retained but no longer shown or searchable. Updated the focused draft regression assertion. Verification not run in this pass.
+
+2026-12-09 — Team Profile Level now accepts only positive numeric values from 1 to 999 in Add/Edit, with server-side validation. Existing directory levels were normalized to numeric values, including invalid letter-only values assigned numeric level 1; Manload matching now excludes any invalid legacy value. Targeted build/test not run in this pass.
+
+2026-12-09 — Split Create New Project from Manload generation. Create Project now saves the project and scope first, then opens a review step showing saved project details, Scope of Work and TOR extraction status. Manload generation requires a separate explicit action; after success, the user can open the Manload workspace. Verification not run in this pass.
+
+2026-12-09 — Made Manload team assignment controls explicit: the worksheet now labels Team Member and Position / Role rows, explains the role-first selection, and blocks Finalize & Continue to Proposal until each slot has both a role and person. Draft tracking can still be saved while assignments are incomplete. Verification not run in this pass.
+
+2026-12-09 — Fixed blank Team Member slots after Manload generation: verified AI profile matches are retained, and remaining slots now receive role- and level-ranked suggestions from active Team Profiles. Added a Generate Team Members action in Manload to fill blank slots on existing drafts without regenerating allocations. Suggested names and roles remain editable before finalization. Verification not run in this pass.
+
+2026-12-09 — Proposal template review: preserved source yellow highlights so fields requiring review stay visible; based exported Org Chart on the supplied PPTX; aligned Word project-management phase wording with Manload; removed oversized inherited row heights from generated tables. Reviewed rendered DOCX/PPTX output. Focused proposal tests passed (10/10), syntax checks and `git diff --check` passed. Proposal export uses saved project/Manload data deterministically, not AI drafting.

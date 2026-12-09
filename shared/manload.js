@@ -24,6 +24,30 @@ export function orderManloadTeam(team = []) {
 export const minimumManloadTeamSlots = 2;
 export const manloadWorkbookLayout = "team-columns-v2";
 
+// Older workbooks stored the same activity list twice. Prefer the Onsite
+// copy when both contain a value and fall back to Offsite for missing slots.
+export function mergeManloadWorksheetAllocations(allocations = {}) {
+  if (!allocations || typeof allocations !== "object" || Array.isArray(allocations)) allocations = {};
+  const onsite = allocations.onsiteSheet || {};
+  const offsite = allocations.offsiteSheet || {};
+  const legacy = allocations.legacyShared || {};
+  const memberIds = new Set([...Object.keys(onsite), ...Object.keys(offsite), ...Object.keys(legacy)]);
+  const merged = {};
+  for (const id of memberIds) {
+    const values = {};
+    for (const field of ["offsiteDays", "onsiteDays"]) {
+      const preferred = onsite[id]?.[field];
+      const fallback = offsite[id]?.[field];
+      const older = legacy[id]?.[field];
+      values[field] = preferred !== undefined && preferred !== "" ? preferred
+        : fallback !== undefined && fallback !== "" ? fallback
+        : older ?? preferred ?? fallback ?? "";
+    }
+    merged[id] = values;
+  }
+  return { onsiteSheet: merged };
+}
+
 export function manloadAllocationHeadings(slot) {
   return slot === 0 ? ["OFFSITE", "ONSITE"] : [`OFFSITE${slot * 2 - 1}`, `ONSITE${slot * 2}`];
 }

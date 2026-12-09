@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowDownToLine, FileText, LoaderCircle } from "lucide-react";
+import { projectDownloadFilename } from "../shared/download-filenames.js";
 
 const types = {
   manload: [["manload","Manloading Plan & Tracking"]],
   proposal: [
-    ["proposal","Technical Proposal"], ["org_chart","Organization Chart"],
+    ["proposal","Proposal"], ["org_chart","Organization Chart"],
     ["timeline","Timeline"], ["team_profile","Team Profile"]
   ],
   kickoff: [["kickoff","Project Kick-off"]],
@@ -61,7 +62,7 @@ export default function ExampleTemplatePanel({ category, projectId }) {
     if (!response.headers.get("Content-Disposition")?.includes("attachment")) throw new Error("The server did not return an Office attachment.");
     const blob = await response.blob();
     if (!current()) return;
-    const url = URL.createObjectURL(blob), filename = `${projectId}-${type}.${template.extension}`;
+    const url = URL.createObjectURL(blob), filename = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/i)?.[1]||projectDownloadFilename({id:projectId},type,template.extension);
     setFile({url,filename});
     const link=document.createElement("a");
     link.href=url;link.download=filename;

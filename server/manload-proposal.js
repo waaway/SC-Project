@@ -11,6 +11,24 @@ const effortText = n => number(n)+" man-day"+(Number(n)===1?"":"s");
 const unknown = "[TO BE CONFIRMED]";
 export const proposalSchema = "ecq-technical-proposal/v2";
 const mapRevision = "83579104ce2c5a3c86b66de4112a245cdb4ddf4abdaec5fedb099a896035e3bb";
+const proposedDeliverables = [
+  [/kick.?off/i,"Kick-off presentation and project plan"],[/gap assessment/i,"Gap analysis report"],
+  [/policies.*procedures/i,"Reviewed ISMS policies and procedures"],[/risk workshop/i,"Risk assessment and treatment plan"],
+  [/business continuity/i,"Business continuity exercise scenario and test record"],[/internal audit report/i,"Internal audit report and corrective action record"],
+  [/management review/i,"Management review minutes"],[/corrective action.*external/i,"External audit corrective action record"],
+  [/close meeting/i,"Project close-out minutes"]
+];
+function suggestedDeliverables(tasks) {
+  return [...new Set(tasks.filter(task=>task.phase_name?.trim()).map(task=>{
+    const deliverable=proposedDeliverables.find(([pattern])=>pattern.test(task.phase_name))?.[1]||task.phase_name.trim();
+    return `${task.phase_code} — ${deliverable}`;
+  }))].join("\n");
+}
+
+export function proposalPreparer(plan = {}, reportProfile = {}) {
+  const saved = String(plan.prepared_by || "").trim();
+  return String(reportProfile.displayName || "").trim() || (saved && !saved.includes("@") ? saved : unknown);
+}
 
 export function manloadProposal(project, plan, sections, tasks, team, totals, now = new Date()) {
   const fields = [];
@@ -29,7 +47,7 @@ export function manloadProposal(project, plan, sections, tasks, team, totals, no
   add("reviewer","Project","Reviewed by",plan.proposal_reviewer_name);
   add("approver","Project","Approved by",plan.proposal_approver_name);
   for(const [key,label] of Object.entries({name:"Contact name",role:"Contact role",phone:"Contact phone",email:"Contact email"})) add("contact-"+key,"Key contact",label,plan["proposal_contact_"+key]);
-  add("worksheet","Schedule","Manload worksheet",totals.worksheet==="offsiteSheet"?"M-Offsite":"M-Onsite");
+  add("worksheet","Schedule","Manload worksheet","Manload Plan & Tracking");
   add("scope","Scope","Scope of work",scope);
   for (const [key,label] of Object.entries({in_scope_departments:"Departments",in_scope_headcount:"People in scope",primary_storage:"Primary storage",third_parties:"Third parties",communications_language:"Communication",document_language:"Documentation"})) {
     const sharedLanguage=String(scope||"").match(/\bcommunications? and documents? (?:are |shall be |will be )?in (English|Thai)\b/i)?.[1];
@@ -49,7 +67,7 @@ export function manloadProposal(project, plan, sections, tasks, team, totals, no
       Object.assign(fields.at(-1),{activity:t.phase_name,mandays:number(t.mandays),onsiteDays:number(t.onsite_days),offsiteDays:number(t.offsite_days),startDate:t.start_date||"",endDate:t.end_date||"",workingDays:t.workingDays??null,responsibleMembers:t.responsible_members||"",paymentTerms:t.payment_terms||""});
     });
   });
-  add("outputs","Deliverables","Agreed deliverables",plan.deliverables);
+  add("outputs","Deliverables","Proposed deliverables",plan.deliverables || suggestedDeliverables(tasks));
   add("terms","Commercial","Payment terms",plan.payment_terms || tasks.filter(t=>t.payment_terms?.trim()).map(t=>t.phase_code+" — "+t.payment_terms).join("\n"));
   return {schema:proposalSchema,snapshotVersion:1,fields,generatedAt:now.toISOString()};
 }
@@ -74,7 +92,7 @@ export async function exportManloadProposal(fields) {
   function write(p,value){
     const run=doc.createElementNS(ns,"w:r");
     const props=all(p,"rPr")[0]?.cloneNode(true);
-    if(props){for(const h of all(props,"highlight"))props.removeChild(h);run.appendChild(props);}
+    if(props)run.appendChild(props);
     for(const child of Array.from(p.childNodes))if(child.nodeName!=="w:pPr")p.removeChild(child);
     for(const h of all(p,"highlight"))h.parentNode.removeChild(h);
     String(value).split(/\r?\n/).forEach((s,i)=>{
@@ -95,6 +113,7 @@ export async function exportManloadProposal(fields) {
     for(const row of all(tbl,"tr"))tbl.removeChild(row);
     for(const [i,values] of [headers,...rows].entries()){
       const row=(i===0?head:prototype).cloneNode(true);
+      if(i>0)for(const height of all(all(row,"trPr")[0]||row,"trHeight"))remove(height);
       all(row,"tc").forEach((cell,j)=>{
         const [p,...extra]=all(cell,"p");
         extra.forEach(n=>cell.removeChild(n));write(p,values[j]??"");
@@ -144,6 +163,7 @@ export async function exportManloadProposal(fields) {
   replace(51,51,[paragraph("Proposal validity is subject to confirmation.")]);
   replace(54,54,[paragraph("Service provider: E-CQURITY (THAILAND) Co., Ltd. Client: "+get("client")+".")]);
   replace(57,60,[paragraph("Service levels and meeting frequency are subject to agreement."),paragraph("Payment terms: "+get("terms"))]);
+  write(blocks[111],"By taking a systematic approach to managing a security assessment project, as shown in Figure 2, ECQ helps ensure accuracy and a high standard of deliverables. Figure 2 illustrates ECQ’s project-management steps. Delivery will follow the phase groups, activities, schedule and effort shown in the Manload.");
   write(blocks[63],"The client shall contact the following key people for business or technical-related clarifications of this proposal.");
   const contacts=[...roster];
   if(get("contact-name")!==unknown&&!contacts.some(([,name])=>name===get("contact-name")))contacts.unshift([get("contact-role"),get("contact-name")]);
@@ -159,6 +179,7 @@ export async function exportManloadProposal(fields) {
     const index=f.id.slice(6),title=blocks[91].cloneNode(true);write(title,f.label);
     const tbl=blocks[92].cloneNode(true),[heading,summary,prototype,...others]=all(tbl,"tr");
     write(all(summary,"p")[0],f.value.replace(/\b1 man-days\b/g,"1 man-day"));
+    for(const height of all(all(summary,"trPr")[0]||summary,"trHeight"))remove(height);
     for(const row of [prototype,...others])remove(row);
     for(const task of group("task-"+index+"-")){
       const row=prototype.cloneNode(true),cells=all(row,"tc");
@@ -198,17 +219,10 @@ export async function exportManloadProposal(fields) {
   write(blocks[154],"Remark: This is a tentative schedule and is subject to change. "+effort);
   replace(158,167,[paragraph("Collect scope records and supporting evidence for the activities listed in the Manload.")]);
   replace(174,174,[paragraph("The project team listed above will deliver the planned activities for "+get("client")+".")]);
-  write(blocks[180],get("outputs")===unknown?"ECQ deliverables are proposed from the planned activities and require client confirmation.":"ECQ deliverables include the following agreed outputs:");
-  const proposed=[
-    [/kick.?off/i,"Kick-off presentation and project plan"],[/gap assessment/i,"Gap analysis report"],
-    [/policies.*procedures/i,"Reviewed ISMS policies and procedures"],[/risk workshop/i,"Risk assessment and treatment plan"],
-    [/business continuity/i,"Business continuity exercise scenario and test record"],[/internal audit report/i,"Internal audit report and corrective action record"],
-    [/management review/i,"Management review minutes"],[/corrective action.*external/i,"External audit corrective action record"],
-    [/close meeting/i,"Project close-out minutes"]
-  ];
-  replace(181,181,[table(["Topic","Detail"],get("outputs")!==unknown?[["Agreed deliverables",get("outputs")]]:phases.map(f=>{
+  write(blocks[180],"ECQ deliverables below use saved project inputs or are proposed from the activities recorded in Manload:");
+  replace(181,181,[table(["Topic","Detail"],get("outputs")!==unknown?[["Proposed deliverables",get("outputs")]]:phases.map(f=>{
     const titles=group("task-"+f.id.slice(6)+"-").map(taskName);
-    const outputs=proposed.filter(([pattern])=>titles.some(t=>pattern.test(t))).map(([,name])=>name);
+    const outputs=proposedDeliverables.filter(([pattern])=>titles.some(t=>pattern.test(t))).map(([,name])=>name);
     return [f.label,outputs.join("\n") || "Outputs to be confirmed for this phase."];
   }),181)]);
   replace(185,190,[paragraph("Restrict access to engagement records to authorized participants. Confirm retention and disposal arrangements with the client.")]);
@@ -232,8 +246,6 @@ export async function exportManloadProposal(fields) {
     const last=Array.from(cell.childNodes).filter(n=>n.nodeType===1).at(-1);
     if(last?.nodeName!=="w:p")cell.appendChild(doc.createElementNS(ns,"w:p"));
   }
-  // Remaining yellow runs are static headings and labels, not client data.
-  for(const h of all(body,"highlight"))if(h.getAttribute("w:val")==="yellow")remove(h);
   // Word generates its own optional editing identifiers for cloned paragraphs.
   for(const p of all(body,"p")) {
     p.removeAttribute("w14:paraId");

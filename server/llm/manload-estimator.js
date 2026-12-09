@@ -1,3 +1,6 @@
+import { mergeManloadWorksheetAllocations } from "../../shared/manload.js";
+import { formatProfessionalRole } from "../../shared/team-profile.js";
+
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const roundHalf = value => Math.round(value * 2) / 2;
 const normalize = value => String(value || "").trim().replace(/\s+/g, " ").toLowerCase();
@@ -51,6 +54,59 @@ export function validateTeamProfileSelection(selection, profiles, limit = 8, req
   return accepted;
 }
 
+export function rankManloadTeamProfiles(profiles = []) {
+  const roleCategory = title => {
+    const value = normalize(title).replace(/\s+level\s+\d+$/, "");
+    if (/project manager assistant/.test(value)) return "project-manager-assistant";
+    if (/project manager/.test(value)) return "project-manager";
+    if (/senior consultant/.test(value)) return "senior-consultant";
+    if (/\bconsultant\b/.test(value)) return "consultant";
+    if (/\bauditor\b/.test(value)) return "auditor";
+    if (/\bintern(ship)?\b/.test(value)) return "internship";
+    return value;
+  };
+  const priority = ["project-manager", "senior-consultant", "consultant", "project-manager-assistant", "auditor", "internship"];
+  const sorted = [...(Array.isArray(profiles) ? profiles : [])]
+    .filter(profile => profile && profile.id != null && String(profile.display_name || "").trim() && String(profile.title || "").trim())
+    .sort((left, right) => {
+      const leftRole = roleCategory(left.title), rightRole = roleCategory(right.title);
+      const leftPriority = priority.indexOf(leftRole), rightPriority = priority.indexOf(rightRole);
+      const categoryOrder = (leftPriority < 0 ? priority.length : leftPriority) - (rightPriority < 0 ? priority.length : rightPriority);
+      return categoryOrder || Number(right.level || 0) - Number(left.level || 0) || String(left.display_name).localeCompare(String(right.display_name));
+    });
+  const ordered = [], seenCategories = new Set();
+  for (const profile of sorted) {
+    const category = roleCategory(profile.title);
+    if (!seenCategories.has(category)) { ordered.push(profile); seenCategories.add(category); }
+  }
+  const selectedIds = new Set(ordered.map(profile => Number(profile.id)));
+  return [...ordered, ...sorted.filter(profile => !selectedIds.has(Number(profile.id)))];
+}
+
+export function suggestManloadAssignments(team, profiles, additionalSlots = 0) {
+  const assignedNames = new Set(team.map(member => normalize(member.display_name)).filter(Boolean));
+  const candidates = [];
+  for (const profile of profiles) {
+    const name = normalize(profile.display_name);
+    if (!name || assignedNames.has(name)) continue;
+    assignedNames.add(name);
+    candidates.push(profile);
+  }
+  const slots = team.filter(member => !normalize(member.display_name)).map(member => ({ member }));
+  for (let i = 0; i < additionalSlots; i++) slots.push({ member: null });
+  const baseRole = title => normalize(title).replace(/\s+level\s+\d+$/, "").replace(/^senior consultant$/, "consultant");
+
+  for (const compare of [normalize, baseRole]) {
+    for (const slot of slots) {
+      if (slot.profile || !slot.member?.role_title) continue;
+      const role = compare(slot.member.role_title);
+      const index = candidates.findIndex(profile => compare(formatProfessionalRole(profile.title, profile.level)) === role);
+      if (index >= 0) [slot.profile] = candidates.splice(index, 1);
+    }
+  }
+  return slots.map(slot => ({ ...slot, profile: slot.profile || (!normalize(slot.member?.role_title) ? candidates.shift() : undefined) })).filter(slot => slot.profile);
+}
+
 export function deterministicSizingMultiplier(facts = {}) {
   const departments = Number(facts.scope?.department_count);
   const people = Number(facts.scope?.headcount_in_scope);
@@ -68,7 +124,29 @@ export function recommendManloadTeamSize(facts = {}, projectSize = "M") {
   return clamp(4 + Math.round((departmentLoad - 1) * 1.2 + (peopleLoad - 1) * 0.8 + sizeAdjustment), 4, 8);
 }
 
-export function buildManloadRows({ template, team, phaseMultipliers = {}, overallMultiplier = 1 }) {
+function scaleActivityEffort(allocations, factor) {
+  if (factor === 1) return allocations;
+  const cells = [];
+  const scaled = Object.fromEntries(Object.entries(allocations).map(([id, item])=>[id, { ...item }]));
+  for (const [id, item] of Object.entries(scaled)) {
+    for (const key of ["onsiteDays", "offsiteDays"]) {
+      const days = Number(item[key]);
+      if (!(days > 0)) continue;
+      const units = days * factor * 2;
+      cells.push({ item, key, units, floor: Math.floor(units) });
+    }
+  }
+  const target = Math.round(cells.reduce((total, cell)=>total+cell.units, 0));
+  let remainder = target - cells.reduce((total, cell)=>total+cell.floor, 0);
+  cells.sort((a,b)=>(b.units-b.floor)-(a.units-a.floor));
+  for (const cell of cells) {
+    cell.item[cell.key] = (cell.floor + (remainder > 0 ? 1 : 0)) / 2;
+    if (remainder > 0) remainder--;
+  }
+  return scaled;
+}
+
+export function buildManloadRows({ template, team, phaseMultipliers = {}, overallMultiplier = 1, activityAdjustments }) {
   if (!template?.sheets?.onsite?.sections?.length || !template?.sheets?.offsite?.sections?.length) {
     throw new Error("The historical Manload reference template is unavailable or incomplete.");
   }
@@ -101,7 +179,7 @@ export function buildManloadRows({ template, team, phaseMultipliers = {}, overal
   const rows = [];
   template.sheets.onsite.sections.forEach((section, sectionIndex) => {
     section.tasks.forEach(task => {
-      const memberAllocations = { onsiteSheet: {}, offsiteSheet: {} };
+      let memberAllocations = { onsiteSheet: {}, offsiteSheet: {} };
       for (const sheetKey of ["onsiteSheet", "offsiteSheet"]) {
         const sourceSheet = sheetKey === "onsiteSheet" ? template.sheets.onsite : template.sheets.offsite;
         const sourceTask = sourceSheet.sections[sectionIndex]?.tasks.find(item => item.code === task.code);
@@ -121,6 +199,11 @@ export function buildManloadRows({ template, team, phaseMultipliers = {}, overal
             memberAllocations[sheetKey][String(member.id)] = scaled;
           }
         }
+      }
+      if (activityAdjustments !== undefined) {
+        const merged = mergeManloadWorksheetAllocations(memberAllocations);
+        const factor = Object.hasOwn(activityAdjustments, task.code) ? activityAdjustments[task.code].factor : 1;
+        memberAllocations = { onsiteSheet: scaleActivityEffort(merged.onsiteSheet, factor), offsiteSheet: {} };
       }
       const totals = Object.values(memberAllocations.onsiteSheet).concat(Object.values(memberAllocations.offsiteSheet))
         .reduce((sum, item) => ({ mandays: sum.mandays + Number(item.offsiteDays || 0) + Number(item.onsiteDays || 0),

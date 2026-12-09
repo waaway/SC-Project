@@ -345,20 +345,20 @@ export async function extractSowFacts(sourceText, options = {}) {
     result = await chatImpl({ system: extractionInstructions, messages, temperature: 0.1, maxTokens: 4_000, ...chatOptions });
     facts = groundSowFacts(applyDeterministicSowPatterns(parseJsonResponse(result.text), text), text);
     errors = validateSowFacts(facts, text);
+    if (errors.length) {
+      messages.push({ role: "assistant", content: result.text });
+      messages.push({ role: "user", content: "Correct the JSON to satisfy these validation errors. Keep all unsupported values null or empty, and do not invent facts. Return JSON only. Errors:\n" + errors.join("\n") });
+      result = await chatImpl({ system: extractionInstructions, messages, temperature: 0.1, maxTokens: 4_000, ...chatOptions });
+      facts = groundSowFacts(applyDeterministicSowPatterns(parseJsonResponse(result.text), text), text);
+      errors = validateSowFacts(facts, text);
+    }
+    if (errors.length) throw new Error("SOW extraction did not pass validation: " + errors.slice(0, 8).join("; "));
   } catch (error) {
     result = { model: "deterministic-rules", usage: null };
     facts = groundSowFacts(applyDeterministicSowPatterns(emptyFacts(), text), text);
     errors = validateSowFacts(facts, text);
-    if (errors.length) throw new Error("Local AI was unavailable and deterministic SOW extraction could not validate: " + errors.slice(0, 8).join("; "));
-    return { facts, model: result.model, usage: null, requiresReview: true, extractionMode: "deterministic-fallback", warning: "Local AI was unavailable. Explicitly labelled facts were extracted using deterministic rules only." };
+    if (errors.length) throw new Error("Local AI did not produce usable facts and deterministic SOW extraction could not validate: " + errors.slice(0, 8).join("; "));
+    return { facts, model: result.model, usage: null, requiresReview: true, extractionMode: "deterministic-fallback", warning: "Local AI did not produce usable facts. Explicitly labelled facts were extracted using deterministic rules only." };
   }
-  if (errors.length) {
-    messages.push({ role: "assistant", content: result.text });
-    messages.push({ role: "user", content: "Correct the JSON to satisfy these validation errors. Keep all unsupported values null or empty, and do not invent facts. Return JSON only. Errors:\n" + errors.join("\n") });
-    result = await chatImpl({ system: extractionInstructions, messages, temperature: 0.1, maxTokens: 4_000, ...chatOptions });
-    facts = groundSowFacts(applyDeterministicSowPatterns(parseJsonResponse(result.text), text), text);
-    errors = validateSowFacts(facts, text);
-  }
-  if (errors.length) throw new Error("SOW extraction did not pass validation: " + errors.slice(0, 8).join("; "));
   return { facts, model: result.model, usage: result.usage || null, requiresReview: true };
 }

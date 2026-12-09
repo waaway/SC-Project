@@ -74,7 +74,7 @@ function editTextPart(xml, extension, part, fields, values) {
       let pending = encode(values.get(id));
       if (extension === "docx") pending = pending.replace(/\r?\n/g, '</w:t><w:br/><w:t xml:space="preserve">');
       for (const run of group) {
-        const replacement = run[0].replace(text, (full, contents) => {
+        let replacement = run[0].replace(text, (full, contents) => {
           const updated = full.slice(0, full.indexOf(">") + 1) + pending + `</${prefix}:t>`;
           pending = "";
           return updated;

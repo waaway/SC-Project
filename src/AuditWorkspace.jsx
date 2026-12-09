@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { projectDownloadFilename } from "../shared/download-filenames.js";
 import { AlertCircle, ArrowDownToLine, Check, CheckCircle2, ClipboardList, FileText, LoaderCircle, Plus, RefreshCw, Save, ShieldCheck, Sparkles } from "lucide-react";
 import "./audit-workflow.css";
 
@@ -186,7 +187,7 @@ export default function AuditWorkspace({ userRole, userId, initialProjectId = ""
     const url = URL.createObjectURL(blob);
     const anchor = window.document.createElement("a");
     anchor.href = url;
-    anchor.download = `${document.document_type}-${projectId}-${document.id}.md`;
+    anchor.download = projectDownloadFilename(projects.find(project=>project.id===projectId)||{id:projectId},document.document_type,"md");
     anchor.click();
     URL.revokeObjectURL(url);
   };
@@ -200,7 +201,7 @@ export default function AuditWorkspace({ userRole, userId, initialProjectId = ""
     {error && <div className="auth-error audit-alert"><AlertCircle size={16}/><span>{error}</span></div>}
     {notice && <div className="audit-success"><CheckCircle2 size={16}/><span>{notice}</span></div>}
     {loadingProjects ? <div className="empty-state"><LoaderCircle className="spin" size={22}/><b>Loading accessible projects...</b></div> : projects.length === 0 ? <div className="notice"><ShieldCheck size={18}/><div><b>No accessible projects</b><p>Create a project or ask an administrator to assign you access before using the audit workspace.</p></div></div> : <>
-      <div className="audit-project-picker panel"><label htmlFor="audit-project-select">Project</label><select id="audit-project-select" disabled={saving||generating} value={projectId} onChange={e => { setProjectId(e.target.value); onProjectChange?.(e.target.value); }}>{projects.map(p => <option key={p.id} value={p.id}>{p.name} · {p.client} · {p.id}</option>)}</select><button className="secondary-button" onClick={refresh} disabled={loadingWorkspace}><RefreshCw size={14}/> Refresh</button></div>
+      <div className="audit-project-picker panel"><label htmlFor="audit-project-select">Project</label><select id="audit-project-select" disabled={saving||generating} value={projectId} onChange={e => { setProjectId(e.target.value); onProjectChange?.(e.target.value); }}>{projects.map(p => <option key={p.id} value={p.id}>{p.name} · {p.client} · {p.project_code || p.id}</option>)}</select><button className="secondary-button" onClick={refresh} disabled={loadingWorkspace}><RefreshCw size={14}/> Refresh</button></div>
       {loadingWorkspace ? <div className="empty-state"><LoaderCircle className="spin" size={22}/><b>Loading project audit data...</b></div> : workspace && <>
         <section className="panel audit-panel">
           <div className="panel-heading"><div><h3>Project Brief</h3><p>Brief changes clear its confirmation and require a fresh review.</p></div><span className={`audit-state ${briefApproved ? "confirmed" : "pending"}`}>{briefApproved ? <Check size={13}/> : <AlertCircle size={13}/>} {briefApproved ? "Confirmed" : "Needs confirmation"}</span></div>

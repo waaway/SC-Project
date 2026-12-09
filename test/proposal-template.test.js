@@ -20,6 +20,26 @@ test("Proposal draft parser accepts the versioned editable field structure", () 
   assert.equal(parseProposalDraft("not-json"), null);
 });
 
+test("Proposal preparer prefers the profile name and never uses a saved email as a name", async () => {
+  const {proposalPreparer}=await import("../server/manload-proposal.js");
+  assert.equal(proposalPreparer({prepared_by:"pattanan.cha@e-cq.net"},{displayName:"Pattanan Chandanu"}),"Pattanan Chandanu");
+  assert.equal(proposalPreparer({prepared_by:"pattanan.cha@e-cq.net"},{}),"[TO BE CONFIRMED]");
+  assert.equal(proposalPreparer({prepared_by:"Pattanan Chandanu"},{}),"Pattanan Chandanu");
+});
+
+test("Proposal fills deliverables from Manload and keeps confirmation only for absent source facts", async () => {
+  const {manloadProposal}=await import("../server/manload-proposal.js");
+  const draft=manloadProposal({id:"FIX-1",name:"Security Project",client:"Fixture Client",service_name:"ISO 27001"},{
+    prepared_by:"Project Author",proposal_reviewer_name:"Reviewer Name",proposal_approver_name:"Approver Name",
+    proposal_contact_name:"Client Contact",proposal_contact_role:"Project Lead",proposal_contact_phone:"000-111-2222",proposal_contact_email:"client@example.invalid"
+  },[{id:1,section_name:"Phase 1",duration_days:5}],[{section_id:1,phase_code:"A1",phase_name:"Kick-off meeting",mandays:1}],
+  [{display_name:"Consultant One",role_title:"Consultant Level 2"}],{worksheet:"onsiteSheet",durationDays:5,mandays:1,onsiteDays:1,offsiteDays:0});
+  const value=id=>draft.fields.find(field=>field.id===id)?.value;
+  assert.equal(value("outputs"),"A1 — Kick-off presentation and project plan");
+  for(const id of ["author","reviewer","approver","contact-name","contact-phone","contact-email"])assert.notEqual(value(id),"[TO BE CONFIRMED]",id);
+  assert.equal(value("terms"),"[TO BE CONFIRMED]");
+});
+
 test("Proposal draft validation rejects duplicate or oversized field entries", () => {
   assert.equal(validateProposalDraft(JSON.stringify({ schema: "ecq-technical-proposal/v1", fields: [{ id: "x", value: "a" }, { id: "x", value: "b" }] })), null);
   assert.equal(validateProposalDraft(JSON.stringify({ schema: "ecq-technical-proposal/v1", fields: [{ id: "x", value: "a".repeat(12001) }] })), null);
@@ -39,7 +59,7 @@ test("ECQ Proposal template exposes yellow fields and exports edits without rebu
   const fullyFilled = await exportTechnicalProposalDocx(template.fields.map(field => ({ ...field, value: "REVIEWED VALUE" })));
   const zip = await JSZip.loadAsync(fullyFilled);
   const xml = await zip.file("word/document.xml").async("string");
-  assert.doesNotMatch(xml, /w:val="yellow"/);
+  assert.match(xml, /w:val="yellow"/);
 });
 
 test("Proposal AI response parser extracts fenced or surrounded JSON and accepts only current batch IDs", () => {
@@ -53,6 +73,41 @@ test("Proposal field batching keeps every field and respects the configured batc
   const chunks = chunkProposalFields(fields, 16);
   assert.deepEqual(chunks.map(chunk => chunk.length), [16, 16, 5]);
   assert.deepEqual(chunks.flat(), fields);
+});
+
+test("Organization Chart export fills the supplied PowerPoint template without rebuilding its package", { skip: !fs.existsSync(new URL("../../Example/2.Proposal/2.2 SC202512-03-ECQSG-OrganizationChart-V1.0.pptx", import.meta.url)) }, async () => {
+  const { openExampleTemplate } = await import("../server/example-templates.js");
+  const { exportOrganizationChartTemplate } = await import("../server/organization-chart-template.js");
+  const { bytes } = await openExampleTemplate("org_chart");
+  const members = [
+    {display_name:"Fixture PM",role_title:"Project Manager Level 1"},
+    {display_name:"Fixture Assistant",role_title:"Project Manager Assistant Level 1"},
+    {display_name:"Fixture Senior",role_title:"Senior Consultant Level 3"},
+    {display_name:"Fixture Consultant 1",role_title:"Consultant Level 3"},
+    {display_name:"Fixture Consultant 2",role_title:"Consultant Level 2"},
+    {display_name:"Fixture Auditor",role_title:"Internal Auditor Level 2"}
+  ];
+  const output = await exportOrganizationChartTemplate({team:members});
+  const originalZip = await JSZip.loadAsync(bytes), outputZip = await JSZip.loadAsync(output);
+  for (const name of Object.keys(originalZip.files).filter(name=>!originalZip.files[name].dir&&name!=="ppt/slides/slide1.xml")) {
+    assert.deepEqual(await outputZip.file(name).async("nodebuffer"),await originalZip.file(name).async("nodebuffer"),name);
+  }
+  const slide = await outputZip.file("ppt/slides/slide1.xml").async("string");
+  for (const member of members) assert.ok(slide.includes(member.display_name),member.display_name);
+  for (const oldName of ["Jirattikan Bussadee","Jay-Bernue Tan","Nutchaya Aiempai","Kanvara Pravitpinyo","Raiwin Ruensukon","Prame Srirungthum","Atchara Intarachit","Pawat Jiangthiranan","Cyrus Lok","Chua Wei Xun"]) assert.ok(!slide.includes(oldName),oldName);
+  assert.match(slide,/val="FFFF00"/);
+});
+
+test("Proposal organization figure recognizes level-qualified manager roles", async () => {
+  const { organizationLayout } = await import("../server/proposal-figures.js");
+  const layout = organizationLayout([
+    {label:"Project Manager Level 1",value:"Fixture PM"},
+    {label:"Project Manager Assistant Level 1",value:"Fixture Assistant"},
+    {label:"Consultant Level 2",value:"Fixture Consultant"}
+  ]);
+  assert.equal(layout.cards[0].role,"Project Manager Level 1");
+  assert.deepEqual(layout.cards[0].names,["Fixture PM"]);
+  assert.ok(layout.cards.find(card=>card.role==="Project Manager Assistant Level 1").y>layout.cards[0].y);
 });
 
 test("generated proposal exports the saved team and all activities under the edited phases", { skip: !fs.existsSync(TECHNICAL_PROPOSAL_TEMPLATE) }, async () => {
@@ -95,11 +150,14 @@ test("synchronized Proposal Pack preserves saved data, matching activities, date
   const docx=await zip.file("2.1 Technical Proposal.docx").async("nodebuffer");
   const {value}=await mammoth.extractRawText({buffer:docx});
   for(const text of ["PACK-2026","Pack Client","150 days / 58 man-days","1 man-day","25% on approval","Confirmed reviewer","Confirmed approver","fixture@example.invalid","Agreed report","Conduct a kick-off project meeting",...team.map(m=>m.display_name),...names])assert.ok(value.includes(text),text);
+  assert.match(value,/Figure 2 illustrates ECQ’s project-management steps/);
+  assert.match(value,/phase groups, activities, schedule and effort shown in the Manload/);
+  assert.doesNotMatch(value,/six different phases|penetration testing|TrueCrypt/i);
   assert.doesNotMatch(value,/\b1 man-days\b|Old customer|INTERNAL –|Empyrion Digital|Cyrus Lok/);
   const doczip=await JSZip.loadAsync(docx);
   const xml=await doczip.file("word/document.xml").async("string");
   assert.match(xml,/Project timeline: PK1/);
-  assert.doesNotMatch(xml,/w:highlight[^>]*w:val="yellow"/);
+  assert.match(xml,/w:highlight[^>]*w:val="yellow"/);
   const pptx=await JSZip.loadAsync(await zip.file("2.2 Organization Chart.pptx").async("nodebuffer"));
   const slide=await pptx.file("ppt/slides/slide1.xml").async("string");
   for(const m of team)assert.ok(slide.includes(m.display_name),m.display_name);

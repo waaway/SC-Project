@@ -21,8 +21,9 @@ export function organizationLayout(members){
   const manager=[],support=[],staff=[];
   for(const [role,names] of groups){
     const entry={role,names};
-    if(/^project manager$/i.test(role))manager.push(entry);
-    else if(/project manager assistant|key account executive/i.test(role))support.push(entry);
+    const normalizedRole=role.replace(/\s+level\s+\d+\s*$/i,"").trim();
+    if(/^project manager$/i.test(normalizedRole))manager.push(entry);
+    else if(/project manager assistant|key account executive/i.test(normalizedRole))support.push(entry);
     else staff.push(entry);
   }
   const cards=[],lines=[];

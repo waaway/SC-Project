@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { projectDownloadFilename } from "../shared/download-filenames.js";
 import ExampleTemplatePanel from "./ExampleTemplatePanel.jsx";
 import { AlertCircle, ArrowDownToLine, BrainCircuit, Check, CheckCircle2, FileCheck2, FileText, LoaderCircle, Plus, RefreshCw, Save, Search, ShieldCheck, Upload, X } from "lucide-react";
 import { masterTemplateFields } from "../shared/masterTemplateFields.js";
@@ -24,7 +25,7 @@ const categoryTypes = {
 };
 const labels = {
   manload: "Manload",
-  proposal: "Technical Proposal",
+  proposal: "Proposal",
   org_chart: "Organization Chart",
   timeline: "Project Timeline",
   team_profile: "Team Profile",
@@ -297,7 +298,7 @@ function DocumentCard({ document, project, userRole, userId, onUpdated, onEdit }
       const url = URL.createObjectURL(blob);
       const anchor = window.document.createElement("a");
       anchor.href = url;
-      anchor.download = endpoint.includes("/source") ? document.source_filename : `${project.id}-${document.document_type}-${document.id}.${exportFormats[document.document_type]}`;
+      anchor.download = endpoint.includes("/source") ? document.source_filename : response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/i)?.[1]||projectDownloadFilename(project,document.document_type,exportFormats[document.document_type]);
       anchor.click();
       URL.revokeObjectURL(url);
     } catch (e) { setError(e.message); }
@@ -470,7 +471,8 @@ export default function ProjectDocumentsWorkspace({ mode, userRole, userId, init
       const r=await fetch(`/api/planning/projects/${encodeURIComponent(project.id)}/template-export/audit_plan`);
       if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||"Audit Plan export failed.");
       const url=URL.createObjectURL(await r.blob()),a=document.createElement("a");
-      a.href=url;a.download=project.id+"-internal-audit-plan.docx";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      const filename=r.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/i)?.[1]||projectDownloadFilename(project,"audit_plan","docx");
+      a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
       setNotice("Internal Audit Plan draft downloaded. Confirm auditees, lead auditor and proposed agenda before issue.");
     }catch(e){setPageError(e.message);}finally{setAuditExporting(false);}
   };
