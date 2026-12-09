@@ -30,6 +30,20 @@ test("reference highlights remain on editable fields and unknowns; draft scope i
  const body=Array.from(d.getElementsByTagName("w:t")).map(t=>t.textContent).join("");assert.match(body,/Cloud scope/);assert.doesNotMatch(body,/UNAPPROVED SCOPE/);
 });
 
+test("Operational Approach keeps the reference sentence and highlights only its variable fields", async () => {
+ const zip = await JSZip.loadAsync(await exportAuditPlanTemplate(data));
+ const doc = new DOMParser().parseFromString(await zip.file("word/document.xml").async("string"), "application/xml");
+ const readText = node => Array.from(node.getElementsByTagName("w:t")).map(item => item.textContent).join("");
+ const approach = Array.from(doc.getElementsByTagName("w:p")).find(p => readText(p).startsWith("The Internal Audit will be conducted "));
+ assert.ok(approach);
+ assert.equal(readText(approach), "The Internal Audit will be conducted over four (4) days of remote audit sessions with Fixture Client from 25–26, 29–30 March 2027. All sessions will be held between 09:00 and 17:00 with a one-hour lunch break each day.");
+ const highlighted = Array.from(approach.getElementsByTagName("w:r"))
+   .filter(r => Array.from(r.getElementsByTagName("w:highlight")).some(h => h.getAttribute("w:val") === "yellow"))
+   .map(readText).filter(Boolean);
+ assert.deepEqual(highlighted, ["over four (4) days", "25–26, 29–30 March 2027.", "09:00 and 17:00"]);
+ assert.match(readText(doc), /Confirm time zone, availability/);
+});
+
 test("draft proposes role-specific auditees and full non-overlapping daily schedules without repeated generic fillers",async()=>{
  const z=await JSZip.loadAsync(await exportAuditPlanTemplate(data));const d=new DOMParser().parseFromString(await z.file("word/document.xml").async("string"),"application/xml");const text=n=>Array.from(n.getElementsByTagName("w:t")).map(t=>t.textContent).join("");
  const tables=Array.from(d.getElementsByTagName("w:tbl")).slice(3);assert.equal(tables.length,4);

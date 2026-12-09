@@ -53,6 +53,13 @@ function auditDateRange(dates){
  return dates.map(dateLabel).join("; ");
 }
 const timeLabel=m=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0");
+const smallNumbers = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+const tens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty"];
+function approachDuration(days) {
+ if (!days) return "over " + unknown;
+ const words = days < 20 ? smallNumbers[days] : [tens[Math.floor(days / 10)], smallNumbers[days % 10]].filter(Boolean).join("-");
+ return `over ${words} (${days}) ${days === 1 ? "day" : "days"}`;
+}
 // Weight complex sessions more heavily, then allocate a full morning/afternoon without repetitive filler rows.
 function timedSessions(items,start,end){
  const total=end-start;if(!items.length)return [];
@@ -106,7 +113,18 @@ export async function exportAuditPlanTemplate(data){
  const values=[customer,address,code,"ISO/IEC 27001:2022 Information Security Management System (ISMS)",dateText,duration,"Internal Audit","1.0 (Draft)"];
  rows(b[5]).forEach((r,i)=>write(cells(r)[1],values[i]));
  replace(b[7],"Empyrion Digital",customer);replace(b[10],"Empyrion Digital",customer);
- write(b[18], "The Internal Audit is planned over "+(dates.length?dates.length+" working day"+(dates.length===1?"":"s")+" ("+dateText+")":unknown)+", "+(mode===unknown?"with delivery mode to be confirmed":mode==="Remote"?"using remote audit sessions":mode==="Onsite"?"through onsite visits":"using onsite and remote sessions")+". Sessions are proposed from 09:00 to 17:00 with a one-hour lunch break each day. Confirm time zone and availability."+(conflict?" Audit dates conflict with the saved timeline; reconcile before issue.":""));
+ const approachMethod = {
+   Onsite: ` of onsite visits at ${customer}’s premises from `,
+   Remote: ` of remote audit sessions with ${customer} from `,
+   Hybrid: ` of onsite visits and remote audit sessions with ${customer} from `,
+ }[mode] || ` for ${customer} from `;
+ // Edit the template's existing runs so duration, dates and hours keep their
+ // original highlight boundaries, separate from the surrounding sentence.
+ const approachRuns = children(b[18]).filter(node => node.nodeName === "w:r");
+ write(approachRuns[1], approachDuration(dates.length));
+ write(approachRuns[2], approachMethod);
+ write(approachRuns[3], dateText + ".");
+ for (const run of approachRuns.slice(4, 8)) write(run, "");
  if(mode==="Hybrid")write(b[23],"Observation: Onsite or remote walkthrough and direct observation of relevant security measures, systems and configurations, as appropriate.");
  if(mode==="Remote")write(b[23],"Observation: Remote walkthrough and direct observation of security measures, systems, and configurations where applicable.");
  // Reference functional roles are suggested, never represented as confirmed client departments.
@@ -126,7 +144,13 @@ export async function exportAuditPlanTemplate(data){
  const explicitLead=roster.find(m=>/^lead auditor\b/i.test(m.role||""));
  const lead=explicitLead|| (assigned.length===1?assigned[0]:null);
  for(const m of roster){const r=teamRow.cloneNode(true),isLead=m===lead;[isLead?"Lead Auditor (proposed)":"Auditor",m.name,isLead?"Lead and coordinate internal audit activities; review control domains; conduct interviews; collect and evaluate evidence; prepare findings and report.":"Conduct assigned audit sessions; collect and evaluate evidence; prepare findings and report."].forEach((v,i)=>write(cells(r)[i],v));teamTable.appendChild(r);}
- write(b[36],"The proposed assessment schedule is provided below. Times are indicative and may be adjusted based on evidence availability. Confirm auditee roles, audit lead, independence and control applicability before issue.");
+ const scheduleNotes = [
+   "The proposed assessment schedule is provided below. Times are indicative and may be adjusted based on evidence availability.",
+   "Confirm time zone, availability, auditee roles, audit lead, independence and control applicability before issue.",
+   mode === unknown ? "Confirm the audit method." : "",
+   conflict ? "Audit dates conflict with the saved timeline. Reconcile before issue." : "",
+ ].filter(Boolean);
+ write(b[36], scheduleNotes.join(" "));
  // Keep page 1 intact without changing font or table widths.
  for(const i of [0,3,8,16,19]){
    const sp=all(b[i],"spacing")[0];if(sp)sp.setAttributeNS(W,"w:after",String(Math.max(0,Number(sp.getAttribute("w:after"))-100)));
