@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { ensureDossierSchema } from "../server/dossier/schema.js";
 import { getProjectDossier, patchProjectDossier } from "../server/dossier/service.js";
+import { auditPlanDetails } from "../server/audit-plan-template.js";
 
 function createDossierDb() {
   const db = new DatabaseSync(":memory:");
@@ -83,4 +84,24 @@ test("dossier patch enforces date, list and integer validation and remains proje
   assert.throws(() => patchProjectDossier(db, { projectId: "missing", actorUserId: 1, fields: { "client.legal_name": "No project" } }), /project_not_found/);
   assert.equal(getProjectDossier(db, "D-2").client.legal_name, "");
   db.close();
+});
+
+test("Audit Plan uses the saved project address and named departments", () => {
+  const db = createDossierDb();
+  try {
+    patchProjectDossier(db, {
+      projectId: "D-1",
+      actorUserId: 1,
+      fields: {
+        "client.registered_address": "100 Example Road",
+        "engagement.departments": ["IT Operations", "Human Resources"],
+      },
+    });
+    const details = auditPlanDetails(getProjectDossier(db, "D-1"));
+    assert.equal(details.address, "100 Example Road");
+    assert.deepEqual(details.departments, ["IT Operations", "Human Resources"]);
+    assert.deepEqual(auditPlanDetails(getProjectDossier(db, "D-2")).departments, []);
+  } finally {
+    db.close();
+  }
 });

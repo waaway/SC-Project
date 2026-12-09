@@ -17,9 +17,9 @@ const team=[{id:1,display_name:"Onsite Member"},{id:2,display_name:"Offsite Memb
 test("planning handoff uses one sheet and keeps working days distinct from Manload duration", () => {
   const onsite=planningTask(phase,team,planningWorksheet("Hybrid"));
   const offsite=planningTask(phase,team,planningWorksheet("Offsite"));
-  assert.equal(onsite.mandays,3);
-  assert.equal(offsite.mandays,4);
-  assert.equal(offsite.responsible_members,"Offsite Member");
+  assert.equal(onsite.mandays,7);
+  assert.equal(offsite.mandays,7);
+  assert.equal(offsite.responsible_members,"Onsite Member, Offsite Member");
   assert.equal(offsite.duration_days,30);
   assert.equal(offsite.workingDays,2);
   assert.equal(workingDaysBetween("2026-02-30","2026-03-05"),null);
@@ -75,11 +75,12 @@ test("reference timeline keeps planned dates in visible month columns and correc
   assert.equal(green.getElementsByTagName("bgColor")[0].getAttribute("rgb"),"FF91CB77");
 });
 
-test("downstream preflight detects unnamed, missing and roleless allocations on the selected worksheet only",async()=>{
+test("downstream preflight detects unnamed, missing and roleless allocations in the consolidated worksheet",async()=>{
  const {unassignedAllocationTasks}=await import("../server/planning-data.js");
  const phases=[{phase_code:"C2",member_allocations:JSON.stringify({onsiteSheet:{1:{offsiteDays:2},2:{onsiteDays:1}},offsiteSheet:{3:{offsiteDays:4}}})}];
  const roster=[{id:1,display_name:"Assigned",role_title:"Consultant"},{id:2,display_name:"",role_title:"Consultant"},{id:3,display_name:"Another",role_title:"Auditor"}];
  assert.deepEqual(unassignedAllocationTasks(phases,roster,"onsiteSheet"),["C2"]);
- assert.deepEqual(unassignedAllocationTasks(phases,roster,"offsiteSheet"),[]);
+ assert.deepEqual(unassignedAllocationTasks(phases,roster,"offsiteSheet"),["C2"]);
+ assert.deepEqual(unassignedAllocationTasks(phases,roster.map(m=>m.id===2?{...m,display_name:"Assigned Two"}:m),"onsiteSheet"),[]);
  assert.deepEqual(unassignedAllocationTasks(phases,roster.filter(m=>m.id!==3),"offsiteSheet"),["C2"]);
 });

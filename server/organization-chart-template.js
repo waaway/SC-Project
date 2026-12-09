@@ -21,9 +21,8 @@ function clean(value) {
 }
 
 function displayName(value) {
-  return clean(value).toLowerCase()
-    .replace(/(^|[\s-])([a-z])/g, (_, separator, letter) => separator + letter.toUpperCase())
-    .replace(/\(([a-z]+)\)/g, (_, initials) => `(${initials.toUpperCase()})`);
+  // Keep the spelling and capitalization of the saved project team identity.
+  return clean(value);
 }
 
 function ownShapeId(node, propertyTag, cNvPrTag) {
@@ -215,7 +214,9 @@ function setSlideHeight(zip, heightInches) {
     const document = new DOMParser().parseFromString(xml, "application/xml");
     const size = document.getElementsByTagNameNS(P_NS, "sldSz")[0];
     if (size) {
-      size.setAttribute("cy", String(Math.round(heightInches * EMU_PER_INCH)));
+      const height = String(Math.round(heightInches * EMU_PER_INCH));
+      if (size.getAttribute("cy") === height) return;
+      size.setAttribute("cy", height);
       if (heightInches !== 7.5) size.removeAttribute("type");
     }
     zip.file("ppt/presentation.xml", new XMLSerializer().serializeToString(document));
@@ -292,6 +293,15 @@ function addGenericChart(document, members, manager) {
       positionGroupNode(card, startX + column * (cardWidthInches + gap), y);
       const roleShape = elementInGroup(card, "sp", 27);
       const nameShape = elementInGroup(card, "sp", 26);
+      // Match the role-specific fills in the original reference; do not keep a sample role card for an absent person.
+      const roleColor = /^key account executive\b/i.test(member.role) ? "C3E5E5"
+        : /^project manager assistant\b/i.test(member.role) ? "FAECB4"
+        : /^(?:project manager|lead consultant|senior security consultant)\b/i.test(member.role) ? "FBBCB6"
+        : "FDE1BB";
+      const roleProperties = directChildren(roleShape,P_NS,"spPr")[0];
+      const roleFill = roleProperties && directChildren(roleProperties,A_NS,"solidFill")[0];
+      const roleRgb = roleFill && directChildren(roleFill,A_NS,"srgbClr")[0];
+      if(roleRgb)roleRgb.setAttribute("val",roleColor);
       const wrappedRole = roleLines(member.role);
       const wrappedName = splitName(member.name);
       setParagraphLines(roleShape, wrappedRole);

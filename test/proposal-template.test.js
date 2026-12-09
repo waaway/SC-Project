@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import mammoth from "mammoth";
 import JSZip from "jszip";
+import { proposalReadinessBlocker } from "../shared/proposal.js";
 import {
   TECHNICAL_PROPOSAL_TEMPLATE,
   readTechnicalProposalTemplate,
@@ -18,6 +19,14 @@ test("Proposal draft parser accepts the versioned editable field structure", () 
   assert.deepEqual(parseProposalDraft(JSON.stringify(value)), value);
   assert.equal(validateProposalDraft(JSON.stringify(value)).fields.length, 1);
   assert.equal(parseProposalDraft("not-json"), null);
+});
+
+test("Proposal cannot be generated until Manload and every Timeline date are saved", () => {
+  assert.match(proposalReadinessBlocker({hasManloadAccess:false}),/Manload access/);
+  assert.match(proposalReadinessBlocker({hasManloadAccess:true,hasPlan:false,activityCount:0}),/Save Manload/);
+  assert.match(proposalReadinessBlocker({hasManloadAccess:true,hasPlan:true,activityCount:1,timelineDirty:true,timelineIncomplete:true}),/Save Timeline changes/);
+  assert.match(proposalReadinessBlocker({hasManloadAccess:true,hasPlan:true,activityCount:1,timelineDirty:false,timelineIncomplete:true}),/every activity/);
+  assert.equal(proposalReadinessBlocker({hasManloadAccess:true,hasPlan:true,activityCount:1,timelineDirty:false,timelineIncomplete:false}),"");
 });
 
 test("Proposal preparer prefers the profile name and never uses a saved email as a name", async () => {
@@ -129,7 +138,11 @@ test("generated proposal exports the saved team and all activities under the edi
   assert.match(await zip.file("word/footer1.xml").async("string"), /PAGE/);
   const {value}=await mammoth.extractRawText({buffer});
   for(const text of ["CUSTOM-551","Fixture & Co","Test offsite scope","Check 16","Fixture member 5","12 days / 8.5 man-days"]) assert.ok(value.includes(text),text);
+  assert.equal((value.match(/Test offsite scope/g)||[]).length,1,"scope is listed once in the scope table");
   assert.doesNotMatch(value,/internal-id|Old client|Other option|Cyrus Lok|System credentials for in-depth|Empyrion Digital/i);
+  const confirmationRuns=[...xml.matchAll(/<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g)].map(match=>match[0]).filter(run=>run.includes("TO BE CONFIRMED"));
+  assert.ok(confirmationRuns.length,"missing source values remain visible for confirmation");
+  assert.ok(confirmationRuns.every(run=>/<w:highlight\b(?=[^>]*\bw:val="yellow")/i.test(run)),"confirmation placeholders retain yellow highlighting");
 });
 
 test("synchronized Proposal Pack preserves saved data, matching activities, dates, contacts and all members", { skip: !fs.existsSync(TECHNICAL_PROPOSAL_TEMPLATE) }, async () => {
@@ -162,7 +175,9 @@ test("synchronized Proposal Pack preserves saved data, matching activities, date
   const slide=await pptx.file("ppt/slides/slide1.xml").async("string");
   for(const m of team)assert.ok(slide.includes(m.display_name),m.display_name);
   assert.match(slide,/FBBCB6/);
-  assert.match(slide,/C3E5E5/);
+  assert.match(slide,/FAECB4/);
+  assert.match(slide,/FDE1BB/);
+  assert.doesNotMatch(slide,/C3E5E5/); // No Key Account Executive is assigned in this fixture.
   const workbook=new ExcelJS.Workbook();
   await workbook.xlsx.load(await zip.file("2.3 Timeline.xlsx").async("nodebuffer"));
   const gantt=workbook.getWorksheet("ISO27001 V4");

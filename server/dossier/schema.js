@@ -122,7 +122,9 @@ export function ensureDossierSchema(db) {
   for (const [name, definition] of [
     ["biography", "TEXT NOT NULL DEFAULT ''"],
     ["education", "TEXT NOT NULL DEFAULT ''"],
-    ["experience", "TEXT NOT NULL DEFAULT ''"]
+    ["experience", "TEXT NOT NULL DEFAULT ''"],
+    ["work_phone", "TEXT NOT NULL DEFAULT ''"],
+    ["work_email", "TEXT NOT NULL DEFAULT ''"]
   ]) {
     if (!peopleColumns.includes(name)) db.exec(`ALTER TABLE people ADD COLUMN ${name} ${definition}`);
   }

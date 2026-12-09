@@ -18,17 +18,20 @@ import {
 import "./styles.css";
 import "./theme.css";
 import "./dialogs.css";
+import { workflowOrder, workflowPagesWithDocumentSteps } from "../shared/workflow-order.js";
 
 const workflow = [
   { name: "Manload", desc: "Project intake & scope", icon: FolderKanban, tone: "mint" },
   { name: "Proposal", desc: "Proposal & quotation", icon: FileText, tone: "blue" },
+  { name: "Team Profile", desc: "Review the delivery team", icon: Users, tone: "violet" },
   { name: "Kick-off", desc: "Project initiation", icon: CalendarDays, tone: "violet" },
-  { name: "Interview Questions", desc: "Client interview preparation", icon: MessageSquareText, tone: "amber" },
+  { name: "Audit Plan", desc: "Internal audit schedule and agenda", icon: ClipboardCheck, tone: "blue" },
   { name: "Audit Checklist", desc: "Control assessment", icon: ClipboardCheck, tone: "mint" },
   { name: "Audit Report", desc: "Findings & recommendations", icon: FileCheck2, tone: "blue" },
   { name: "Close Meeting", desc: "Closure & handover", icon: Users, tone: "violet" },
+  { name: "CAR", desc: "Corrective Action Requests", icon: FileCheck2, tone: "amber" },
   { name: "Policy", desc: "Policies & reference library", icon: BookOpen, tone: "amber" }
-];
+].sort((a,b)=>workflowOrder.indexOf(a.name)-workflowOrder.indexOf(b.name));
 
 function Logo() {
   return <div className="brand-mark ecq-mini"><img src="/images/ecq-logo.svg" alt="ECQ" /></div>;
@@ -54,7 +57,7 @@ function Sidebar({ active, navigate, mobileOpen, closeMobile, username, role, ro
       <nav>
         {allowedPages.includes("Dashboard") && <button className={"nav-link " + (active === "Dashboard" ? "active" : "")} onClick={() => navigate("Dashboard")}><LayoutDashboard size={17}/><span>Dashboard</span><kbd>⌘ 1</kbd></button>}
         {allowedPages.includes("Projects") && <button className={"nav-link " + (active === "Projects" ? "active" : "")} onClick={() => navigate("Projects")}><BriefcaseBusiness size={17}/><span>Projects</span></button>}
-        {allowedPages.includes("Team Profile") && <button className={"nav-link " + (active === "Team Profile" ? "active" : "")} onClick={() => navigate("Team Profile")}><Users size={17}/><span>Team Profile</span></button>}
+        {allowedPages.includes("Team Profile") && <button className={"nav-link " + (active === "Team Directory" ? "active" : "")} onClick={() => navigate("Team Directory")}><Users size={17}/><span>Team Profile</span></button>}
       </nav>
       <div className="nav-caption workflow-caption">SC WORKFLOW <span>{workflow.filter(w=>allowedPages.includes(w.name)).length.toString().padStart(2,"0")}</span></div>
       <nav className="workflow-nav">
@@ -522,7 +525,7 @@ function AuditLogPage() {
 }
 
 function App({ user, onLogout, onUserUpdated, theme, onToggleTheme }) {
-  const allowedPages = user?.access?.pages || [];
+  const allowedPages = workflowPagesWithDocumentSteps(user?.access?.pages || []);
   const currentDate = new Date();
   const greeting = currentDate.getHours() < 12 ? "Good morning" : currentDate.getHours() < 18 ? "Good afternoon" : "Good evening";
   const todayLabel = currentDate.toLocaleDateString("en-GB", { weekday: "long", day: "2-digit", month: "short", year: "numeric" }).toUpperCase();
@@ -530,7 +533,7 @@ function App({ user, onLogout, onUserUpdated, theme, onToggleTheme }) {
     const fallback = allowedPages.includes("Dashboard") ? "Dashboard" : (allowedPages[0] || "Dashboard");
     try {
       const savedPage = window.localStorage.getItem(`sc-control-active-page:${user?.id || "default"}`);
-      return savedPage && allowedPages.includes(savedPage) ? savedPage : fallback;
+      return savedPage && (allowedPages.includes(savedPage) || (savedPage === "Team Directory" && allowedPages.includes("Team Profile"))) ? savedPage : fallback;
     } catch {
       return fallback;
     }
@@ -556,7 +559,7 @@ function App({ user, onLogout, onUserUpdated, theme, onToggleTheme }) {
   useEffect(() => { if (!allowedPages.includes("Dashboard") && !allowedPages.includes("Projects")) { setProjects([]); setProjectsLoading(false); return; } let alive = true; fetch("/api/projects").then(async r => { if (!r.ok) throw new Error("Failed to load data from the database."); return r.json(); }).then(data => { if (alive) setProjects(Array.isArray(data.projects) ? data.projects : []); }).catch(err => { if (alive) setDbError(err.message); }).finally(() => { if (alive) setProjectsLoading(false); }); return () => { alive = false; }; }, [user?.id, allowedPages.join("|")]);
   const visibleProjects = useMemo(() => projects.filter(p => [p.name,p.client,p.id,p.project_code,p.service_name,p.stage,p.owner].join(" ").toLowerCase().includes(search.toLowerCase())), [projects, search]);
   const navigate = (name, projectId) => {
-    if (allowedPages.includes(name)) {
+    if (allowedPages.includes(name) || (name === "Team Directory" && allowedPages.includes("Team Profile"))) {
       if (projectId) selectWorkflowProject(projectId);
       setActive(name);
     }
@@ -579,10 +582,10 @@ function App({ user, onLogout, onUserUpdated, theme, onToggleTheme }) {
       setProjectToDelete(null);
     }catch(error){setDeleteError(error.message||"Could not delete this project.");}finally{setDeletingProject(false);}
   };
-  const subtitle = active === "Dashboard" ? "Your team's security engagements, at a glance." : active === "Projects" ? "Track every client engagement from intake to close-out." : active === "My Profile" ? "Manage your sign-in details and account security." : active === "Audit Logs" ? "Review account activity and important security events." : active === "AI Assistant" ? "Security guidance for authorized assessment work." : (workflow.find(w => w.name === active)?.desc || "Workspace preferences and access configuration.");
+  const subtitle = active === "Dashboard" ? "Your team's security engagements, at a glance." : active === "Projects" ? "Track every client engagement from intake to close-out." : active === "My Profile" ? "Manage your sign-in details and account security." : active === "Audit Logs" ? "Review account activity and important security events." : active === "AI Assistant" ? "Security guidance for authorized assessment work." : active === "Team Directory" ? "Manage reusable staff profiles and qualifications." : (workflow.find(w => w.name === active)?.desc || "Workspace preferences and access configuration.");
   useEffect(() => {
     const fallback = allowedPages.includes("Dashboard") ? "Dashboard" : (allowedPages[0] || "Dashboard");
-    if (!allowedPages.includes(active)) {
+    if (!allowedPages.includes(active) && !(active === "Team Directory" && allowedPages.includes("Team Profile"))) {
       setActive(fallback);
       return;
     }
@@ -591,13 +594,13 @@ function App({ user, onLogout, onUserUpdated, theme, onToggleTheme }) {
     } catch {}
   }, [active, user?.id, allowedPages.join("|")]);
   return <div className="app-shell"><Sidebar active={active} navigate={navigate} mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} username={user?.username} role={user?.role} roleName={user?.role_name} hasAvatar={user?.has_avatar} avatarUpdatedAt={user?.avatar_updated_at} allowedPages={allowedPages}/><main className="main-area">
-    <Topbar title={active} subtitle={subtitle} search={search} setSearch={setSearch} navigate={navigate} onMobileMenu={() => setMobileOpen(true)} onLogout={onLogout} username={user?.username} hasAvatar={user?.has_avatar} avatarUpdatedAt={user?.avatar_updated_at} theme={theme} onToggleTheme={onToggleTheme}/>
+    <Topbar title={active === "Team Directory" ? "Team Profile" : active} subtitle={subtitle} search={search} setSearch={setSearch} navigate={navigate} onMobileMenu={() => setMobileOpen(true)} onLogout={onLogout} username={user?.username} hasAvatar={user?.has_avatar} avatarUpdatedAt={user?.avatar_updated_at} theme={theme} onToggleTheme={onToggleTheme}/>
     {dbError && <div className="db-warning"><LockKeyhole size={14}/>{dbError}</div>}
     <div className="content">
-      {active === "My Profile" ? <MyProfilePage user={user} onUpdated={onUserUpdated}/> : active === "Settings" && (allowedPages.includes("Settings")) ? <AdminAccessPage currentUserId={user?.id} role={user?.role}/> : active === "Audit Logs" && user?.access?.pages?.includes("Audit Logs") ? <AuditLogPage /> : active === "AI Assistant" && allowedPages.includes("AI Assistant") ? <AIAssistantPage /> : active === "Team Profile" && allowedPages.includes("Team Profile") ? <TeamProfileWorkspace reportProfile={user.reportProfile}/> : active === "Dashboard" ? <>
+      {active === "My Profile" ? <MyProfilePage user={user} onUpdated={onUserUpdated}/> : active === "Settings" && (allowedPages.includes("Settings")) ? <AdminAccessPage currentUserId={user?.id} role={user?.role}/> : active === "Audit Logs" && user?.access?.pages?.includes("Audit Logs") ? <AuditLogPage /> : active === "AI Assistant" && allowedPages.includes("AI Assistant") ? <AIAssistantPage /> : active === "Team Directory" && allowedPages.includes("Team Profile") ? <TeamProfileWorkspace reportProfile={user.reportProfile} navigate={navigate} allowedPages={allowedPages}/> : active === "Dashboard" ? <>
         <div className="welcome-row"><div><div className="eyebrow-line"><i/> INTERNAL WORKSPACE <span>/</span> {todayLabel}</div><h2>{greeting}, {user?.username || "there"} <span>✳</span></h2><p>Here's what's happening across your engagements today.</p></div><button className="outline-button" onClick={() => navigate("Projects")}><Activity size={15}/> View all projects <ChevronRight size={14}/></button></div>
         <div className="stats-grid"><StatCard label="Active projects" value="—" change="No data" note="Awaiting project records" icon={BriefcaseBusiness} tone="mint"/><StatCard label="Tasks in progress" value="—" change="No data" note="Awaiting task workflow" icon={Zap} tone="blue"/><StatCard label="Pending reviews" value="—" change="No data" note="Awaiting review records" icon={Clock3} tone="amber" caution/><StatCard label="Completed this month" value="—" change="No data" note="Awaiting completed records" icon={ShieldCheck} tone="violet"/></div>
-        <div className="section-title"><div><h3>SC Workflow</h3><p>Your eight core delivery modules</p></div><button className="text-button" onClick={() => navigate("Projects")}>View projects <ArrowUpRight size={14}/></button></div>
+        <div className="section-title"><div><h3>SC Workflow</h3><p>Project delivery and staffing workflow</p></div><button className="text-button" onClick={() => navigate("Projects")}>View projects <ArrowUpRight size={14}/></button></div>
         <WorkflowGrid navigate={navigate} allowedPages={allowedPages}/>
         <div className="dashboard-columns"><section className="panel projects-panel"><div className="panel-heading"><div><h3>Project workspace</h3><p>Project records will appear here when created and assigned.</p></div><button className="text-button" onClick={() => navigate("Projects")}>Open projects <ChevronRight size={14}/></button></div><ProjectTable projects={visibleProjects.slice(0,4)} onOpen={setSelectedProject} loading={projectsLoading}/><div className="panel-footer"><span><b>{projects.length}</b> project records</span><button className="text-button" onClick={() => navigate("Projects")}>Open project tracker <ArrowUpRight size={14}/></button></div></section>
           <div className="right-column"><section className="panel"><div className="panel-heading"><div><h3>Tasks</h3><p>Task workflow foundation</p></div></div><div className="empty-state"><ClipboardCheck size={22}/><b>No tasks yet</b><span>Tasks will appear after the workflow is connected.</span></div></section>
@@ -605,10 +608,10 @@ function App({ user, onLogout, onUserUpdated, theme, onToggleTheme }) {
           </div>
         </div>
       </> : active === "Projects" ? <>
-        <div className="welcome-row projects-welcome"><div><div className="eyebrow-line"><i/> ENGAGEMENT TRACKER</div><h2>Projects</h2><p>Manage engagements across all eight SC workflow stages.</p></div>{allowedPages.includes("Projects") && user?.access?.canCreateProjects && <button className="primary-button action-positive" onClick={() => setShowModal(true)}><Plus size={15}/> New project</button>}</div>
+        <div className="welcome-row projects-welcome"><div><div className="eyebrow-line"><i/> ENGAGEMENT TRACKER</div><h2>Projects</h2><p>Manage engagements across the SC workflow.</p></div>{allowedPages.includes("Projects") && user?.access?.canCreateProjects && <button className="primary-button action-positive" onClick={() => setShowModal(true)}><Plus size={15}/> New project</button>}</div>
         <div className="stats-grid compact-stats"><StatCard label="Total projects" value={String(projects.length).padStart(2,"0")} change="All stages" note="in this workspace" icon={BriefcaseBusiness} tone="mint"/><StatCard label="In progress" value={String(projects.filter(p => p.status === "In progress").length).padStart(2,"0")} change="Active" note="currently underway" icon={Activity} tone="blue"/><StatCard label="In review" value={String(projects.filter(p => p.status === "Review").length).padStart(2,"0")} change="Attention" note="awaiting review" icon={Clock3} tone="amber" caution/><StatCard label="Planning" value={String(projects.filter(p => p.status === "Planning").length).padStart(2,"0")} change="Upcoming" note="not yet underway" icon={CalendarDays} tone="violet"/></div>
         <section className="panel all-projects"><div className="panel-heading"><div><h3>All engagements</h3><p>Search project name, client, ID or workflow stage.</p></div><label className="table-search"><Search size={14}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Filter projects"/></label></div><ProjectTable projects={visibleProjects} onOpen={setSelectedProject} onDelete={user?.role==="admin"?requestDeleteProject:undefined} loading={projectsLoading}/></section>
-      </> : active === "Manload" ? <PlanningWorkspace key="setup" {...projectWorkflowProps} mode="setup" reportProfile={user.reportProfile} userId={user?.id} userRole={user?.role}/> : active === "Proposal" ? <PlanningWorkspace key="proposal" {...projectWorkflowProps} mode="proposal" userId={user?.id} userRole={user?.role}/> : active === "Kick-off" ? <PlanningWorkspace key="kickoff" {...projectWorkflowProps} mode="kickoff" userId={user?.id} userRole={user?.role}/> : active === "Audit Report" && allowedPages.includes("Audit Report") ? <><AuditWorkspace {...projectWorkflowProps} userId={user?.id} userRole={user?.role} /><ProjectDocumentsWorkspace key="report" {...projectWorkflowProps} mode="report" userId={user?.id} userRole={user?.role}/></> : active === "Audit Checklist" ? <ProjectDocumentsWorkspace key="audit" {...projectWorkflowProps} mode="audit" userId={user?.id} userRole={user?.role}/> : active === "Close Meeting" ? <ProjectDocumentsWorkspace key="close" {...projectWorkflowProps} mode="close" userId={user?.id} userRole={user?.role}/> : active === "Policy" ? <ProjectDocumentsWorkspace key="policy" {...projectWorkflowProps} mode="policy" userId={user?.id} userRole={user?.role}/> : <ModulePage name={active} />}
+      </> : active === "Manload" ? <PlanningWorkspace key="setup" {...projectWorkflowProps} mode="setup" reportProfile={user.reportProfile} userId={user?.id} userRole={user?.role}/> : active === "Proposal" ? <PlanningWorkspace key="proposal" {...projectWorkflowProps} mode="proposal" userId={user?.id} userRole={user?.role}/> : active === "Team Profile" && allowedPages.includes("Team Profile") ? <PlanningWorkspace key="team-profile-project" {...projectWorkflowProps} mode="team_profile" userId={user?.id} userRole={user?.role}/> : active === "Kick-off" ? <PlanningWorkspace key="kickoff" {...projectWorkflowProps} mode="kickoff" userId={user?.id} userRole={user?.role}/> : active === "Audit Report" && allowedPages.includes("Audit Report") ? <><AuditWorkspace {...projectWorkflowProps} userId={user?.id} userRole={user?.role} /><ProjectDocumentsWorkspace key="report" {...projectWorkflowProps} mode="audit_report" userId={user?.id} userRole={user?.role}/></> : active === "Audit Plan" ? <ProjectDocumentsWorkspace key="audit-plan" {...projectWorkflowProps} mode="audit_plan" userId={user?.id} userRole={user?.role}/> : active === "CAR" ? <ProjectDocumentsWorkspace key="car" {...projectWorkflowProps} mode="car" userId={user?.id} userRole={user?.role}/> : active === "Audit Checklist" ? <ProjectDocumentsWorkspace key="audit" {...projectWorkflowProps} mode="checklist" userId={user?.id} userRole={user?.role}/> : active === "Close Meeting" ? <ProjectDocumentsWorkspace key="close" {...projectWorkflowProps} mode="close" userId={user?.id} userRole={user?.role}/> : active === "Policy" ? <ProjectDocumentsWorkspace key="policy" {...projectWorkflowProps} mode="policy" userId={user?.id} userRole={user?.role}/> : <ModulePage name={active} />}
     </div>
     <footer className="app-footer"><span>SC CONTROL CENTER <b>·</b> UI PROTOTYPE 0.1.0</span><span><i/> Development environment <b>|</b> Built for internal use</span></footer>
   </main>

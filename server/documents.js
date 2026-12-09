@@ -56,7 +56,11 @@ export const projectDocumentCategories = {
   proposal: { page: "Proposal", types: ["proposal", "org_chart", "timeline", "team_profile"] },
   kickoff: { page: "Kick-off", types: ["kickoff"] },
   audit: { page: "Audit Checklist", types: ["audit_plan", "audit_checklist", "audit_note"] },
+  audit_plan: { page: "Audit Checklist", types: ["audit_plan"] },
+  checklist: { page: "Audit Checklist", types: ["audit_checklist", "audit_note"] },
   report: { page: "Audit Report", types: ["audit_report", "car_form"] },
+  audit_report: { page: "Audit Report", types: ["audit_report"] },
+  car: { page: "Audit Report", types: ["car_form"] },
   close: { page: "Close Meeting", types: ["close_meeting"] },
   policy: { page: "Policy", types: ["isms_manual", "policy", "procedure", "user_access_procedure"] }
 };

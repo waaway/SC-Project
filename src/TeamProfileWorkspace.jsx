@@ -3,11 +3,18 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Users, Search, Plus, RefreshCw, UserRound, BriefcaseBusiness, GraduationCap, Award, Wrench, ChevronRight, X, CheckCircle2, AlertCircle, Power, ImagePlus, Trash2, FileImage } from "lucide-react";
 import { createTeamProfileDraft, formatProfessionalRole, isTeamProfileDraftDirty } from "../shared/team-profile.js";
 
-const emptyDraft = { displayName:"", title:"", level:"", biography:"", education:"", experience:"", skills:"", certifications:"" };
+const emptyDraft = createTeamProfileDraft();
 const list = value => { try { const parsed = Array.isArray(value) ? value : JSON.parse(value || "[]"); return Array.isArray(parsed) ? parsed : []; } catch { return []; } };
 const initials = name => String(name || "?").trim().split(/\s+/).slice(0,2).map(part => part[0] || "").join("").toUpperCase();
 
-export default function TeamProfileWorkspace({reportProfile}) {
+function WorkContactFields({draft, updateDraft}) {
+ return <div className="planning-grid two">
+  <label className="planning-field">Work phone<input type="tel" maxLength={40} value={draft.workPhone} onChange={event=>updateDraft("workPhone",event.target.value)}/></label>
+  <label className="planning-field">Work email<input type="email" maxLength={254} value={draft.workEmail} onChange={event=>updateDraft("workEmail",event.target.value)}/></label>
+ </div>;
+}
+
+export default function TeamProfileWorkspace({reportProfile,navigate,initialProjectId="",allowedPages=[]}) {
  const confirm = useConfirmation();
  const [profiles,setProfiles] = useState([]);
  const [loading,setLoading] = useState(true);
@@ -184,12 +191,13 @@ export default function TeamProfileWorkspace({reportProfile}) {
   {showAdd && <section className="panel team-add-panel">
     <div className="panel-heading"><div><h3>Add Team Member</h3><p>Name, Professional Role and Level are required. Add the other details now or fill them in later.</p></div></div>
    <form className="planning-form" onSubmit={add}>
-    {reportProfile?.displayName && <button type="button" className="secondary-button" onClick={()=>setDraft(current=>Object.fromEntries(Object.keys(emptyDraft).map(key=>[key,current[key]||reportProfile[key]||""]))) }>Fill blank fields from My Profile</button>}
+    {reportProfile?.displayName && <button type="button" className="secondary-button" onClick={()=>setDraft(current=>Object.fromEntries(Object.keys(emptyDraft).map(key=>[key,current[key]||reportProfile[{workPhone:"phone",workEmail:"email"}[key]||key]||""]))) }>Fill blank fields from My Profile</button>}
     <div className="planning-grid three">
      <label className="planning-field">Full name<input required maxLength={120} value={draft.displayName} onChange={event=>updateDraft("displayName",event.target.value)} placeholder="Full name"/></label>
      <label className="planning-field">Professional Role<input required list="team-profile-role-options" maxLength={120} value={draft.title} onChange={event=>updateDraft("title",event.target.value)} placeholder="Choose or type a role"/></label>
      <label className="planning-field">Level<input required type="text" inputMode="numeric" pattern="[1-9][0-9]{0,2}" maxLength={3} value={draft.level} onChange={event=>updateDraft("level",event.target.value.replace(/\D/g,""))}/></label>
     </div>
+    <WorkContactFields draft={draft} updateDraft={updateDraft}/>
     <details className="team-add-more" open><summary>Profile details (optional) <span>Profile, educational qualifications, projects experience, skills and certification</span></summary>
      <div className="team-add-more-grid">
       <label className="planning-field">Profile<textarea rows={3} value={draft.biography} onChange={event=>updateDraft("biography",event.target.value)} placeholder="Short professional profile"/></label>
@@ -234,6 +242,7 @@ export default function TeamProfileWorkspace({reportProfile}) {
         <label className="planning-field">Professional Role<input required list="team-profile-role-options" maxLength={120} value={draft.title} onChange={event=>updateDraft("title",event.target.value)} placeholder="Choose or type a role"/></label>
         <label className="planning-field">Level<input required type="text" inputMode="numeric" pattern="[1-9][0-9]{0,2}" maxLength={3} value={draft.level} onChange={event=>updateDraft("level",event.target.value.replace(/\D/g,""))}/></label>
        </div>
+       <WorkContactFields draft={draft} updateDraft={updateDraft}/>
        <div className="team-add-more-grid">
         <label className="planning-field">Profile<textarea rows={3} value={draft.biography} onChange={event=>updateDraft("biography",event.target.value)}/></label>
         <label className="planning-field">Educational Qualifications<textarea rows={3} value={draft.education} onChange={event=>updateDraft("education",event.target.value)}/></label>
@@ -245,6 +254,7 @@ export default function TeamProfileWorkspace({reportProfile}) {
       </form>
      </section>}
      {!editing&&<div className="team-profile-sections">
+      <section className="team-info-card"><div className="team-info-heading"><UserRound size={17}/><h4>Work contact</h4></div><p>Phone · {selected.work_phone||"Not provided"}</p><p>Email · {selected.work_email||"Not provided"}</p></section>
       {selected.biography&&<section className="team-info-card team-profile-about-card"><div className="team-info-heading"><UserRound size={17}/><h4>Profile</h4></div><p className="team-preline">{selected.biography}</p></section>}
       <section className="team-info-card"><div className="team-info-heading"><GraduationCap size={17}/><h4>Educational Qualifications</h4></div>{selected.education?<p className="team-preline">{selected.education}</p>:<p className="team-no-data">No education details added.</p>}</section>
       <section className="team-info-card"><div className="team-info-heading"><BriefcaseBusiness size={17}/><h4>Projects Experience</h4></div>{selected.experience?<p className="team-preline">{selected.experience}</p>:<p className="team-no-data">No project experience added.</p>}</section>

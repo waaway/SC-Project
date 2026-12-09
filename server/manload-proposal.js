@@ -88,25 +88,49 @@ export async function exportManloadProposal(fields) {
   const scopeLanguage=get("scope").match(/\bcommunications? and documents? (?:are |shall be |will be )?in (English|Thai)\b/i)?.[1];
   const worksheet=values.get("worksheet");
   const effort=(worksheet?worksheet+" · ":"")+get("effort").replace(/\b1 man-days\b/g,"1 man-day");
+  const parsedDate=new Date(get("date"));
+  const statusDate=Number.isNaN(parsedDate.getTime())?get("date"):`${parsedDate.getDate()}/${parsedDate.getMonth()+1}/${parsedDate.getFullYear()}`;
   const group=prefix=>fields.filter(f=>f.id.startsWith(prefix));
-  function write(p,value){
-    const run=doc.createElementNS(ns,"w:r");
-    const props=all(p,"rPr")[0]?.cloneNode(true);
-    if(props)run.appendChild(props);
+  function write(p,value,highlightValues=[]){
+    const textRuns=all(p,"r").filter(run=>all(run,"t").some(text=>text.textContent));
+    const keepTemplateYellow=textRuns.length>0&&textRuns.every(run=>all(run,"highlight").some(mark=>mark.getAttribute("w:val")==="yellow"));
+    const baseProperties=all(p,"rPr")[0]?.cloneNode(true);
     for(const child of Array.from(p.childNodes))if(child.nodeName!=="w:pPr")p.removeChild(child);
     for(const h of all(p,"highlight"))h.parentNode.removeChild(h);
-    String(value).split(/\r?\n/).forEach((s,i)=>{
-      if(i)run.appendChild(doc.createElementNS(ns,"w:br"));
-      const t=doc.createElementNS(ns,"w:t");t.setAttribute("xml:space","preserve");t.appendChild(doc.createTextNode(s));run.appendChild(t);
+    const writeRun=(text,{highlight=false,breakOnly=false}={})=>{
+      const run=doc.createElementNS(ns,"w:r");
+      const props=baseProperties?.cloneNode(true)||(highlight||keepTemplateYellow?doc.createElementNS(ns,"w:rPr"):null);
+      if(props){
+        all(props,"highlight").forEach(remove);
+        if(highlight||keepTemplateYellow){
+          const marker=doc.createElementNS(ns,"w:highlight");
+          marker.setAttributeNS("http://schemas.openxmlformats.org/wordprocessingml/2006/main","w:val","yellow");
+          props.appendChild(marker);
+        }
+        run.appendChild(props);
+      }
+      if(breakOnly)run.appendChild(doc.createElementNS(ns,"w:br"));
+      else{
+        const t=doc.createElementNS(ns,"w:t");t.setAttribute("xml:space","preserve");t.appendChild(doc.createTextNode(text));run.appendChild(t);
+      }
+      p.appendChild(run);
+    };
+    const markers=[...new Set([unknown,...highlightValues.map(value=>String(value||"")).filter(Boolean)])];
+    const escapeRegExp=value=>value.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+    const markerPattern=new RegExp(`(${markers.map(escapeRegExp).join("|")})`,"g");
+    String(value).split(/\r?\n/).forEach((line,lineIndex)=>{
+      if(lineIndex)writeRun("",{breakOnly:true});
+      for(const part of line.split(markerPattern)){
+        if(part)writeRun(part,{highlight:part===unknown||highlightValues.some(value=>String(value||"")===part)});
+      }
     });
-    p.appendChild(run);
   }
   function replace(start,end,nodes){
     for(const n of nodes)body.insertBefore(n,blocks[start]);
     for(let i=start;i<=end;i++)body.removeChild(blocks[i]);
   }
-  function paragraph(text){
-    const p=blocks[23].cloneNode(true);write(p,text);return p;
+  function paragraph(text,templateIndex=23){
+    const p=blocks[templateIndex].cloneNode(true);write(p,text);return p;
   }
   function table(headers,rows,block=149){
     const tbl=blocks[block].cloneNode(true),[head,prototype]=all(tbl,"tr");
@@ -124,7 +148,7 @@ export async function exportManloadProposal(fields) {
   for(const [i,v] of [[6,get("author")],[8,get("author")],[13,"FOR "+get("client")],[18,"FOR "+get("client")],[14,get("code")+" – Technical Proposal"],[19,get("code")+" – Technical Proposal"],[15,get("service")],[20,get("service")],[16,"Version "+get("revision")],[21,"Version "+get("revision")],[17,"Date: "+get("date")],[22,"Date: "+get("date")]])write(paras[i],v);
   const status=all(blocks[10],"tr");
   status.slice(2).forEach(n=>n.parentNode.removeChild(n));
-  all(status[1],"tc").forEach((c,i)=>write(all(c,"p")[0],[get("revision"),get("date"),"Initial Version",get("author"),get("reviewer"),get("approver")][i]));
+  all(status[1],"tc").forEach((c,i)=>write(all(c,"p")[0],[get("revision"),statusDate,"Initial Version",get("author"),get("reviewer"),get("approver")][i]));
   const phases=group("phase-"),tasks=group("task-"),team=group("member-");
   const pairs=items=>items.map(f=>[f.label,f.value]);
   const roster=team.length?pairs(team):[["Pending assignment",unknown]];
@@ -151,17 +175,31 @@ export async function exportManloadProposal(fields) {
     return text?text+"\n"+taskDays(t):taskDays(t);
   };
   replace(18,18,[table(["Required Requirement","Bidder Qualification","Reference Document"],tasks.map(t=>[taskName(t),"Planned",t.section+" · "+t.label]),18)]);
-  write(blocks[22],"E-CQURITY received requirements from "+get("client")+" regarding Security Compliance.");
-  write(blocks[23],"The following items outline the scope of the Security Compliance project based on the scope of work provided by the client.\n"+get("scope"));
+  write(blocks[22],"On "+get("date")+", E-CQURITY received requirements from "+get("client")+" regarding Security Compliance.",[get("date"),get("client")]);
+  write(blocks[23],"The following items outline the scope of the Security Compliance project based on the scope of work provided by the client.");
   const scopeFields=pairs(group("scope-"));
   if(scopeLanguage && !values.has("scope-communications_language"))scopeFields.push(["Communication",scopeLanguage]);
   const scopeCell=all(blocks[24],"tc")[2],scopeParas=all(scopeCell,"p");
-  write(scopeParas[0],scopeFields.map(([label,value])=>label+": "+value).join("\n") || get("scope"));
-  scopeParas.slice(1).forEach(remove);
-  replace(27,30,[paragraph(get("service")),paragraph(effort)]);
+  const rawScopeItems=String(values.get("scope")||"").split(/\r?\n/).map(line=>line.replace(/^\s*(?:[-•*]\s*|\d+[.)]\s*)/,"").trim()).filter(Boolean);
+  const scopeItems=rawScopeItems.length?rawScopeItems:scopeFields.map(([label,value])=>label+": "+value);
+  const scopeTemplateParagraph=scopeParas.at(-1)?.cloneNode(true);
+  const scopeRow=all(blocks[24],"tr")[1];
+  for(const height of all(all(scopeRow,"trPr")[0]||scopeRow,"trHeight"))remove(height);
+  for(let i=0;i<scopeItems.length;i++){
+    const paragraph=scopeParas[i]||scopeTemplateParagraph.cloneNode(true);
+    if(!scopeParas[i])scopeCell.appendChild(paragraph);
+    write(paragraph,scopeItems[i]);
+  }
+  scopeParas.slice(scopeItems.length).forEach(remove);
+  const solutionSummary=[
+    "The project scope is described in the In Scope System table above.",
+    `The Manload includes ${tasks.length} activit${tasks.length===1?"y":"ies"} across ${phases.length} phase group${phases.length===1?"":"s"}.`,
+    `Planned effort: ${effort}.`
+  ];
+  replace(27,30,[paragraph(get("service"),27),...solutionSummary.map((text,index)=>paragraph(text,28+index))]);
   replace(36,37,[paragraph("ECQ provides consulting support. Certification decisions are made by the certification body.")]);
-  replace(51,51,[paragraph("Proposal validity is subject to confirmation.")]);
-  replace(54,54,[paragraph("Service provider: E-CQURITY (THAILAND) Co., Ltd. Client: "+get("client")+".")]);
+  replace(51,51,[paragraph("Proposal validity is subject to confirmation.",51)]);
+  replace(54,54,[paragraph("Service provider: E-CQURITY (THAILAND) Co., Ltd. Client: "+get("client")+".",54)]);
   replace(57,60,[paragraph("Service levels and meeting frequency are subject to agreement."),paragraph("Payment terms: "+get("terms"))]);
   write(blocks[111],"By taking a systematic approach to managing a security assessment project, as shown in Figure 2, ECQ helps ensure accuracy and a high standard of deliverables. Figure 2 illustrates ECQ’s project-management steps. Delivery will follow the phase groups, activities, schedule and effort shown in the Manload.");
   write(blocks[63],"The client shall contact the following key people for business or technical-related clarifications of this proposal.");

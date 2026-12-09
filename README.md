@@ -20,6 +20,8 @@ npm run dev
 
 Open http://127.0.0.1:5173.
 
+The public repository contains the application code and generic assets. A fresh clone needs a locally provisioned administrator. Exports and tests that use the original Office templates also need the team's approved reference files in the sibling `Ref/` or `Example/` directories, as specified by each exporter. Obtain those files through the team's private handoff.
+
 ## Sign in
 The first administrator account has been provisioned directly in the local SQLite database. Use the credentials provided to the project owner. Login is sign-in-only; account setup is not exposed in the UI.
 

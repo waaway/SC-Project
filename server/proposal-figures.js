@@ -63,8 +63,54 @@ export function organizationLayout(members){
   if(staff.length){edge(center,hub.y+hub.h,center,hub.y+hub.h+12);edge(center,hub.y+hub.h+12,12,hub.y+hub.h+12);}
   return {width,height:Math.max(250,y+4),cards,lines};
 }
-export function organizationFigure(members){
-  const layout=organizationLayout(members),{canvas,ctx}=surface(layout.height);
+export function kickoffOrganizationLayout(members){
+  const people=members.filter(member=>String(member.value||"").trim());
+  const role=member=>String(member.label||"").replace(/\s+level\s+\d+\s*$/i,"").trim();
+  const manager=people.find(member=>/^project manager$/i.test(role(member)));
+  const isSupport=member=>/project manager assistant|key account executive/i.test(role(member));
+  const sideMembers=manager?people.filter(isSupport).slice(0,2):[];
+  const staff=people.filter(member=>member!==manager&&!sideMembers.includes(member));
+  const cards=[],lines=[],center=width/2;
+  const edge=(x1,y1,x2,y2)=>lines.push({x1,y1,x2,y2});
+  const card=(member,x,y,w,color)=>{
+    cards.push({role:member.label,names:member.value?[member.value]:[],x,y,w,h:member.value?81:48,color});
+  };
+  let hubY=42;
+  if(manager){
+    card(manager,center,28,380,"#FBBCB6");
+    for(const [index,member] of sideMembers.entries()){
+      const x=index===0?222:width-222;
+      card(member,x,28,350,"#C3E5E5");
+      edge(center+(index===0?-190:190),68,x+(index===0?175:-175),68);
+    }
+    hubY=157;
+    edge(center,109,center,hubY);
+  }
+  card({label:"Security Compliance Team"},center,hubY,390,"#FDE1BB");
+  let y=hubY+110;
+  const columns=Math.min(4,staff.length);
+  for(let i=0;i<staff.length;i+=columns){
+    const row=staff.slice(i,i+columns);
+    const pitch=Math.min(348,(width-112)/row.length);
+    const start=center-pitch*(row.length-1)/2;
+    const branchY=y-24;
+    const spine=i===0?center:24;
+    edge(Math.min(spine,start),branchY,Math.max(spine,start+pitch*(row.length-1)),branchY);
+    for(const [j,member] of row.entries()){
+      const x=start+j*pitch;
+      card(member,x,y,pitch-24,isSupport(member)?"#C3E5E5":"#FDE1BB");
+      edge(x,branchY,x,y);
+    }
+    if(i===0){
+      edge(center,hubY+48,center,branchY);
+      if(staff.length>columns)edge(24,branchY,Math.min(center,start),branchY);
+    }else edge(24,branchY-125,24,branchY);
+    y+=125;
+  }
+  return {width,height:Math.max(240,staff.length?y-22:hubY+75),cards,lines};
+}
+export function organizationFigure(members,layoutForMembers=organizationLayout){
+  const layout=layoutForMembers(members),{canvas,ctx}=surface(layout.height);
   ctx.strokeStyle="#777";ctx.lineWidth=2;
   for(const l of layout.lines){ctx.beginPath();ctx.moveTo(l.x1,l.y1);ctx.lineTo(l.x2,l.y2);ctx.stroke();}
   for(const b of layout.cards){

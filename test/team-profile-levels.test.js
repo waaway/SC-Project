@@ -24,6 +24,8 @@ test("Team Profile edit draft stays tied to its source member until explicitly c
     display_name: "Fixture Member",
     title: "Consultant",
     level: "Level 2",
+    work_phone: "+1 202 555 0101",
+    work_email: "fixture@example.com",
     languages_json: "[\"Thai\",\"English\"]",
     skills_json: "[\"Audit\"]",
     certifications_json: "[]"
@@ -31,7 +33,10 @@ test("Team Profile edit draft stays tied to its source member until explicitly c
   const draft = createTeamProfileDraft(profile);
   assert.equal(draft.displayName, profile.display_name);
   assert.equal(draft.skills, "Audit");
+  assert.equal(draft.workPhone, profile.work_phone);
+  assert.equal(draft.workEmail, profile.work_email);
   assert.equal("languages" in draft, false);
   assert.equal(isTeamProfileDraftDirty(profile, draft), false);
   assert.equal(isTeamProfileDraftDirty(profile, { ...draft, displayName: "Another Fixture" }), true);
+  assert.equal(isTeamProfileDraftDirty(profile, { ...draft, workEmail: "" }), true);
 });

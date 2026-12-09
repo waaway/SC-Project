@@ -568,3 +568,38 @@
   font-size: 11px;
   line-height: 1.55;
 }
+
+.audit-plan-input-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.audit-plan-input-grid > div {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+}
+.audit-plan-input-grid dt {
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+.audit-plan-input-grid dd {
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+}
+.audit-plan-input-grid dd:first-of-type {
+  font-weight: 650;
+}
+.project-doc-disclosure > summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.project-doc-disclosure[open] > summary {
+  margin-bottom: 14px;
+}
+.audit-plan-edit {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+}

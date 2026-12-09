@@ -50,7 +50,8 @@ test("Manload export replaces template names and extends columns with saved team
     });
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer);
-    for (const name of sheetNames) {
+    assert.equal(workbook.worksheets.length,1);
+    for (const name of ["Manload Plan & Tracking"]) {
       const sheet = workbook.getWorksheet(name);
       const lastColumn = 5 + count * 2;
       assert.equal(sheet.getCell(12, lastColumn).master.address, "F12");
@@ -68,7 +69,7 @@ test("Manload export replaces template names and extends columns with saved team
     }
     const imported = await parseManloadWorkbook(buffer.toString("base64"));
     assert.equal(imported.team.length, count);
-    assert.equal(imported.sheets.onsite.sections[0].tasks[0].mandays, blankLastSlot === "no-days" ? 0 : 1.5);
-    assert.equal(imported.sheets.offsite.sections[0].tasks[0].mandays, blankLastSlot === "no-days" ? 0 : 2);
+    assert.equal(imported.sheets.onsite.sections[0].tasks[0].mandays, blankLastSlot === "no-days" ? 0 : 3.5);
+    assert.equal(imported.sheets.offsite.sections[0].tasks[0].mandays, blankLastSlot === "no-days" ? 0 : 3.5);
   }
 });

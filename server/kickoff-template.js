@@ -5,7 +5,8 @@ import {createHash} from "node:crypto";
 import JSZip from "jszip";
 import {DOMParser,XMLSerializer} from "@xmldom/xmldom";
 import {createCanvas} from "@napi-rs/canvas";
-import {organizationFigure} from "./proposal-figures.js";
+import {organizationFigure, kickoffOrganizationLayout} from "./proposal-figures.js";
+import {kickoffScope} from "../shared/kickoff-scope.js";
 import {planningTask,planningWorksheet,workingDaysBetween} from "./planning-data.js";
 const source=fileURLToPath(new URL("../../Ref/4. SC202512-03-ECQSG-ProjectKickOff-V1.0.pptx",import.meta.url));
 const A="http://schemas.openxmlformats.org/drawingml/2006/main", R="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -16,12 +17,12 @@ const tbc="[TO BE CONFIRMED]", DAY=86400000;
 const date=v=>/^\d{4}-\d{2}-\d{2}$/.test(v||"")?Date.parse(v+"T00:00:00Z"):NaN;
 const fmt=v=>Number.isFinite(date(v))?new Date(date(v)).toLocaleDateString("en-GB",{timeZone:"UTC"}):"TBC";
 const weekday=d=>![0,6].includes(new Date(d).getUTCDay());
-const advance=(d,n)=>{while(n>0){d+=DAY;if(weekday(d))n--;}return d;};
 const total=n=>Math.round(n*100)/100;
-function gantt(groups,tasks,customer,service){
+const hasThirdParties=/\b(?:third[- ]part(?:y|ies)|3rd part(?:y|ies))\b/i;
+function gantt(groups,tasks,service){
  const rows=groups.flatMap(g=>{
    const ts=tasks.filter(t=>t.section_id===g.id),starts=ts.map(t=>date(t.start_date)).filter(Number.isFinite),ends=ts.map(t=>date(t.end_date)).filter(Number.isFinite);
-   const start=starts.length?Math.min(...starts):NaN,end=Number.isFinite(start)&&Number(g.duration_days)>0?advance(start,Math.ceil(Number(g.duration_days))-1):ends.length?Math.max(...ends):NaN;
+   const start=starts.length?Math.min(...starts):NaN,end=ends.length?Math.max(...ends):NaN;
    return [{phase:true,name:g.section_name,start,end},...ts.map(t=>({code:t.phase_code,name:t.phase_name,department:t.relevant_departments||"",start:date(t.start_date),end:date(t.end_date),duration:workingDaysBetween(t.start_date,t.end_date)}))];
  });
  const width=2500,h=110+rows.length*48,canvas=createCanvas(width,h),c=canvas.getContext("2d");
@@ -29,7 +30,7 @@ function gantt(groups,tasks,customer,service){
  const label=(s,x,y,w,sz=26,color="#111",bold=false,align="left")=>{c.font=(bold?"bold ":"")+sz+"px Arial";c.fillStyle=color;c.textAlign=align;c.fillText(String(s??""),x,y,Math.max(w,1));};
  const fill=(color,x,y,w,h)=>{c.fillStyle=color;c.fillRect(x,y,w,h);};
  fill("#fff",0,0,width,h);fill("#d7d7d7",0,0,width,50);label("PROJECT TIMELINE: "+service,18,34,width-36,30,"#111",true);
- fill("#404040",0,50,left,60);["Code","Description","Relevant Departments","Progress","Start","End","Duration"].forEach((s,i)=>label(s,(bounds[i]+bounds[i+1])/2,86,bounds[i+1]-bounds[i]-8,22,"#fff",true,"center"));
+ fill("#404040",0,50,left,60);["Code","Description","Relevant Departments","Schedule","Start","End","Duration"].forEach((s,i)=>label(s,(bounds[i]+bounds[i+1])/2,86,bounds[i+1]-bounds[i]-8,22,"#fff",true,"center"));
  const dates=rows.flatMap(r=>[r.start,r.end]).filter(Number.isFinite), days=[];
  if(dates.length){
    const a=new Date(Math.min(...dates)),b=new Date(Math.max(...dates));
@@ -45,7 +46,7 @@ function gantt(groups,tasks,customer,service){
  rows.forEach((r,i)=>{
    const y=110+i*48;fill(r.phase||i%2?"#efefef":"#fff",0,y,left,48);
    const ds=n=>Number.isFinite(n)?new Date(n).toLocaleDateString("en-GB",{timeZone:"UTC"}):"TBC";
-   const vals=[r.code||"",r.name,r.department||"",r.phase?"Duration":"On Plan",ds(r.start),ds(r.end),r.duration??""];
+   const vals=[r.code||"",r.name,r.department||"",r.phase?"Phase":"Planned",ds(r.start),ds(r.end),r.duration??""];
    vals.forEach((s,j)=>label(s,j===1?bounds[j]+6:(bounds[j]+bounds[j+1])/2,y+31,bounds[j+1]-bounds[j]-10,24,"#111",!!r.phase,j===1?"left":"center"));
    if(r.phase){fill("#222",0,y,left,2);}
    for(const [j,d] of days.entries())if(d>=r.start&&d<=r.end)fill(r.phase?"#99CCFF":"#91CB77",left+j*cell,y+1,cell+0.3,46);
@@ -62,6 +63,26 @@ export async function exportKickoffTemplate(data){
  const slides=new Map();for(let i=1;i<=16;i++)slides.set(i,await parse("ppt/slides/slide"+i+".xml"));
  const shape=(i,id)=>{const c=all(slides.get(i),"p:cNvPr").find(x=>x.getAttribute("id")===String(id));if(!c)throw Error("Missing template shape "+i+"/"+id);return c.parentNode.parentNode;};
  const write=(n,value)=>{const ts=all(n,"a:t");if(!ts.length)throw Error("Missing text run");ts[0].textContent=String(value);for(const t of ts.slice(1))t.textContent="";};
+ function formatReviewRun(run,{highlight=false}={}){
+   const makeNode=name=>run.ownerDocument.createElementNS(A,"a:"+name);
+   let style=children(run).find(node=>node.localName==="rPr");
+   if(!style){style=makeNode("rPr");run.insertBefore(style,run.firstChild);}
+   for(const node of children(style).filter(node=>/^(noFill|solidFill|gradFill|blipFill|pattFill|grpFill|highlight)$/.test(node.localName)))remove(node);
+   const setColor=(container,value)=>{
+     const color=makeNode("srgbClr");
+     color.setAttribute("val",value);
+     container.appendChild(color);
+   };
+   const fill=makeNode("solidFill");
+   setColor(fill,"000000");
+   style.insertBefore(fill,children(style).find(node=>node.localName!=="ln")||null);
+   if(highlight){
+     const marker=makeNode("highlight");
+     setColor(marker,"FFFF00");
+     const afterHighlight=/^(uLnTx|uLn|uFillTx|uFill|latin|ea|cs|sym|hlinkClick|hlinkMouseOver|rtl|extLst)$/;
+     style.insertBefore(marker,children(style).find(node=>afterHighlight.test(node.localName))||null);
+   }
+ }
  function paras(n,values){
    const body=all(n,"p:txBody")[0]||all(n,"a:txBody")[0],old=children(body).filter(p=>p.nodeName==="a:p");
    if(!old.length)throw Error("Missing text paragraphs");
@@ -74,7 +95,7 @@ export async function exportKickoffTemplate(data){
  if(!team.length)throw Error("Select team members in Manload before exporting Kick-off.");
  const customer=plan.manload_customer_name||project.client||tbc,code=plan.manload_project_code||project.id,service=plan.manload_service_name||data.brief?.service_name||project.name;
  const duration=total(groups.reduce((n,g)=>n+Number(g.duration_days||0),0)),md=total(tasks.reduce((n,t)=>n+Number(t.mandays||0),0));
- const scope=clean((planningWorksheet(plan.delivery_mode)==="offsiteSheet"?plan.offsite_scope:plan.onsite_scope)||data.brief?.project_scope||project.scope_of_work)||tbc;
+ const scope=kickoffScope(data.brief?.is_approved===1?data.brief.project_scope:"",planningWorksheet(plan.delivery_mode)==="offsiteSheet"?plan.offsite_scope:plan.onsite_scope,project.scope_of_work,data.brief?.project_scope);
  // The client logo is not available in the project data. Use its name inside the same original image slot.
  const logo=createCanvas(1500,530),lc=logo.getContext("2d");lc.fillStyle="#30343B";lc.textAlign="center";lc.textBaseline="middle";lc.font="bold 180px Arial";lc.fillText(customer,750,230,1450);lc.font="100px Arial";lc.fillText(code,750,400,1450);
  zip.file("ppt/media/image4.png",logo.toBuffer("image/png"));
@@ -89,19 +110,25 @@ export async function exportKickoffTemplate(data){
  // Preserve explicit source bullets; otherwise split prose into sentences without breaking wrapped words.
  const normalized=scope.replace(/\r/g,"").trim();
  const explicitBullets=/(?:^|\n)\s*[-•]\s+/.test(normalized);
- let sowLines=explicitBullets?normalized.split(/\n(?=\s*[-•]\s+)/).map(v=>v.replace(/^\s*[-•]\s*/,"").replace(/\s+/g," ").trim()).filter(Boolean):normalized.replace(/\s+/g," ").split(/(?<=[.!?])\s+(?=[A-Z])/).filter(Boolean);
+ let sowLines=normalized.split(/\n+/).flatMap(v=>explicitBullets?[v.replace(/^\s*[-•]\s*/,"")]:v.split(/(?<=[.!?])\s+(?=[A-Z])/)).map(v=>v.replace(/\s+/g," ").trim()).filter(Boolean);
+ if(!scope)sowLines.push("Project scope: "+tbc);
  // Structured values are added only when they are not already stated in the SOW.
- const scopeLower=scope.toLowerCase();
  if(!/\b(?:\d+\s*(?:st|nd|rd|th)?\s*(?:certification|cert\b)|first certification|recertification|re-certification|certification type)\b/i.test(scope))sowLines.push("Certification type: "+tbc);
  const department=clean(plan.in_scope_departments),headcount=plan.in_scope_headcount;
  if(department&&!/\bdepartments?\b/i.test(scope))sowLines.push("Departments: "+department);
- if(headcount!==null&&headcount!==undefined&&headcount!==""&&!/\b(?:people|ppl|headcount|personnel|employees|staff)\b/i.test(scope))sowLines.push("People within scope: "+headcount);
- if(clean(plan.primary_storage)&&!/\b(?:storage|saas)\b/i.test(scope))sowLines.push("Primary Storage: "+clean(plan.primary_storage));
- if(clean(plan.third_parties)&&!scopeLower.includes(clean(plan.third_parties).toLowerCase()))sowLines.push("3rd parties: "+clean(plan.third_parties));
- else if(!clean(plan.third_parties)&&!/\b(?:third[- ]parties|3rd parties|third[- ]party)\b/i.test(scope))sowLines.push("3rd parties: "+tbc);
+ const hasHeadcount=headcount!==null&&headcount!==undefined&&headcount!=="";
+ const storage=clean(plan.primary_storage);
+ if(hasHeadcount&&!/\b(?:people|ppl|headcount|personnel|employees|staff)\b/i.test(scope))sowLines.push("People within scope: "+headcount);
+ if(storage&&!/\b(?:storage|saas)\b/i.test(scope))sowLines.push("Primary Storage: "+storage);
+ if(!scope){
+   const missingDetails=[!department&&"departments",!hasHeadcount&&"headcount",!storage&&"storage"].filter(Boolean);
+   if(missingDetails.length)sowLines.push("Confirm "+missingDetails.join(", ")+": "+tbc);
+ }
+ if(!hasThirdParties.test(scope))sowLines.push("3rd parties: "+(clean(plan.third_parties)||tbc));
  if(clean(plan.communications_language)&&!/\b(?:comms|communications?)\b/i.test(scope))sowLines.push("Communications: "+clean(plan.communications_language));
  if(clean(plan.document_language)&&!/\b(?:documents?|doc)\b/i.test(scope))sowLines.push("Documents: "+clean(plan.document_language));
- const rows4=[{label:"Objective:",lines:[objective]},{label:"Service Name:",lines:[service]},{label:"SOW:",lines:sowLines.map(v=>"- "+v)},{label:"Duration:",lines:[duration+" Days"]},{label:"Man-days:",lines:[md+" Man-days"]}];
+ const scopeRow={label:"SOW:",lines:sowLines.map(v=>"- "+v)};
+ const rows4=[{label:"Objective:",lines:[objective]},{label:"Service Name:",lines:[service]},scopeRow,{label:"Duration:",lines:[duration+" Days"]},{label:"Man-days:",lines:[md+" Man-days"]}];
  // Calculate available vertical space using the original textbox geometry and explicit wrapping.
  const measure=createCanvas(1,1).getContext("2d");
  function layoutAt(font){
@@ -113,7 +140,15 @@ export async function exportKickoffTemplate(data){
    return {font,lineH,items,height:items.reduce((n,r)=>n+Math.max(1,r.wrapped.length)*lineH+65000,0)};
  }
  let layout=layoutAt(24);for(let font=23;layout.height>h-200000&&font>=16;font--)layout=layoutAt(font);
- if(layout.height>h-200000)throw Error("Scope of Work is too long for the original Kick-off slide. Shorten the presentation scope without removing source details.");
+ if(layout.height>h-200000){
+   const lines=layout.items.find(item=>item.label==="SOW:").wrapped;
+   scopeRow.lines=["Full scope is included in the speaker notes."];
+   for(const line of lines){
+     scopeRow.lines.splice(-1,0,line);
+     if(layoutAt(16).height>h-200000){scopeRow.lines.splice(-2,1);break;}
+   }
+   layout=layoutAt(16);
+ }
  let nextId=Math.max(...all(doc4,"p:cNvPr").map(n=>Number(n.getAttribute("id"))))+1;
  const parent=s4.parentNode;
  function addScopeShape(label,lines,sx,sy,sw,sh,isLabel){
@@ -129,7 +164,9 @@ export async function exportKickoffTemplate(data){
      const spacing=all(pr,"a:spcPct")[0];spacing.setAttribute("val","132000");
      const rs=children(pp).filter(n=>n.nodeName==="a:r"),r=rs[isLabel?0:1].cloneNode(true);
      for(const el of children(pp))if(el!==pr)remove(el);
-     all(r,"a:rPr")[0].setAttribute("sz",String(layout.font*100));all(r,"a:t")[0].textContent=line;pp.appendChild(r);tb.appendChild(pp);
+     all(r,"a:rPr")[0].setAttribute("sz",String(layout.font*100));all(r,"a:t")[0].textContent=line;
+     if(!isLabel&&(line.includes(tbc)||(!scope&&label.startsWith("SOW:"))))formatReviewRun(r,{highlight:true});
+     pp.appendChild(r);tb.appendChild(pp);
    }
    parent.insertBefore(node,s4);
  }
@@ -141,8 +178,8 @@ export async function exportKickoffTemplate(data){
    top+=rowH;
  }
  remove(s4);
- const noteText=new Map([[1,"Welcome to the project kick-off for "+customer+". Project: "+code+". Service: "+service+"."],[4,"Scope: "+scope+"\n"+sowLines.join("\n")+"\nPlanned duration: "+duration+" days. Planned effort: "+md+" man-days."]]);
- const fig=gantt(groups,tasks,customer,service);
+ const noteText=new Map([[1,"Welcome to the project kick-off for "+customer+". Project: "+code+". Service: "+service+"."],[4,[scope||"Add the project's Scope of Work before sharing.",...sowLines,"Planned duration: "+duration+" days. Planned effort: "+md+" man-days."].join("\n")]]);
+ const fig=gantt(groups,tasks,service);
  async function replacePicture(i,id,oldTarget,newTarget,figure){
    const p=shape(i,id),relPath="ppt/slides/_rels/slide"+i+".xml.rels",rel=await parse(relPath);
    const embed=all(p,"a:blip")[0].getAttribute("r:embed"),r=all(rel,"Relationship").find(x=>x.getAttribute("Id")===embed);
@@ -167,7 +204,12 @@ export async function exportKickoffTemplate(data){
    for(const p of orig)remove(p);
    for(const [j,t] of split.entries()){
      const p=orig[Math.min(j,orig.length-1)].cloneNode(true),runs=all(p,"a:t");
-     runs[0].textContent=clean(t.phase_name)+(desc(t)?": ":"");if(runs.length>1)runs[1].textContent=desc(t)||"";
+     const description=desc(t);
+     runs[0].textContent=clean(t.phase_name)+(description?": ":"");
+     if(runs.length>1){
+       runs[1].textContent=description;
+       formatReviewRun(runs[1].parentNode);
+     }else if(description)runs[0].textContent+=description;
      for(const r of runs.slice(2))r.textContent="";
      body.appendChild(p);
    }
@@ -177,6 +219,9 @@ export async function exportKickoffTemplate(data){
  }
  // Delivery commitments must not be inferred from sample deadlines or payment terms.
  const table11=all(shape(11,21),"a:tbl")[0],rows11=all(table11,"a:tr");
+ const kickoffStart=date(tasks.find(task=>key(task.phase_name).includes("kickoff"))?.start_date);
+ const deliverableNotes=[];
+ const deliveryNotes=[];
  for(let j=1;j<rows11.length;j++){
    const cells=all(rows11[j],"a:tc"),g=groups[j-1];
    write(cells[0],g?.section_name||"Not in scope");
@@ -192,35 +237,44 @@ export async function exportKickoffTemplate(data){
      else if(k==="managementreview")proposed.push("Report on the meeting results (Management Meeting Minutes).");
      else if(k.includes("correctiveactionexternal"))proposed.push("Report on non-conformities (Corrective Action) (if any).");
    }
-   paras(cells[1],g?proposed.length?proposed:[tbc]:["Not applicable"]);
-   write(cells[2],g?tbc:"");
+   const unique=[...new Set(proposed)];
+   const displayed=unique.length>3?[...unique.slice(0,2),"See speaker notes for remaining deliverables."]:unique;
+   paras(cells[1],g?displayed.length?displayed:[tbc]:["Not applicable"]);
+   const endDates=ts.map(task=>date(task.end_date)).filter(Number.isFinite);
+   const activity=ts.find(task=>task.id===data.deliveryActivities?.get(g.id)&&date(task.end_date)>=kickoffStart);
+   const plannedEnd=activity?date(activity.end_date):Math.max(...endDates);
+   const elapsedDays=Number.isFinite(plannedEnd)&&Number.isFinite(kickoffStart)?(plannedEnd-kickoffStart)/DAY+1:0;
+   write(cells[2],g?(elapsedDays>0?`Within ${elapsedDays} ${elapsedDays===1?"Day":"Days"}`:tbc):"");
+   if(g)formatReviewRun(all(cells[2],"a:t")[0].parentNode,{highlight:true});
+   if(g&&unique.length)deliverableNotes.push(`${g.section_name}: ${unique.join("; ")}`);
+   if(activity)deliveryNotes.push(`${g.section_name}: suggested delivery milestone is ${activity.phase_code} ${activity.phase_name} (${fmt(activity.end_date)}).`);
  }
- if(clean(plan.deliverables)){
-   // The saved project-wide text is authoritative but has no reliable phase mapping.
-   // Keep it explicitly separate rather than inventing phase-level contractual assignments.
-   for(let j=1;j<rows11.length;j++){
-     const cells=all(rows11[j],"a:tc");paras(cells[1],[j===1?"Recorded project-wide deliverables: "+clean(plan.deliverables):"Phase allocation to be confirmed."]);
-   }
- }
- write(shape(11,35),"***Proposed deliverables; agreed outputs and delivery conditions to be confirmed.");
- noteText.set(11,clean(plan.deliverables)||"Proposed outputs are based on the saved activities. Confirm agreed deliverables and delivery conditions before issue.");
- const org=organizationFigure(team.map(m=>({label:m.role_title,value:m.display_name})));
+ write(shape(11,35),"***Proposed delivery conditions are counted from the kick-off date and need confirmation.");
+ noteText.set(11,[
+   ...deliverableNotes,
+   ...deliveryNotes,
+   ...(clean(plan.deliverables)?["Recorded project-wide deliverables: "+clean(plan.deliverables)]:[]),
+   "Yellow conditions show calendar days from the saved kick-off date through the suggested milestone or planned phase end, including both dates. Confirm delivery terms before sharing."
+ ].join("\n"));
+ const org=organizationFigure(team.map(m=>({label:m.role_title,value:m.display_name})),kickoffOrganizationLayout);
  await replacePicture(13,12,"image14.png","kickoff-organization.png",org);
  all(shape(13,12),"p:cNvPr")[0].setAttribute("descr",team.map(m=>m.role_title+": "+m.display_name).join("; "));
  noteText.set(13,"Assigned project team: "+team.map(m=>m.role_title+": "+m.display_name).join("; ")+". Confirm reporting lines and point of contact.");
  const table14=all(shape(14,46),"a:tbl")[0],rows14=all(table14,"a:tr");
- // Use template contact data only for the same selected person; unverified details are marked.
- const contacts=new Map(rows14.slice(1).map(row=>{const v=all(row,"a:tc").map(text);return [key(v[1]),v];}));
  for(const row of rows14.slice(1))remove(row);
- const contactKey=n=>key(clean(n).replace(/\(JB\)/ig,""));
  for(const [i,m] of team.entries()){
-   const row=rows14[1+i%(rows14.length-1)].cloneNode(true),cells=all(row,"a:tc"),matched=contacts.get(contactKey(m.display_name));
-   const explicit=key(plan.proposal_contact_name)===key(m.display_name);
-   // The reference contact table is a historical source, not verified current contact data.
-   const values=[m.role_title,m.display_name,explicit&&plan.proposal_contact_phone?plan.proposal_contact_phone:matched?.[2]?matched[2]+" (verify)":tbc,explicit&&plan.proposal_contact_email?plan.proposal_contact_email:matched?.[3]?matched[3]+" (verify)":tbc];
+   const row=rows14[1+i%(rows14.length-1)].cloneNode(true),cells=all(row,"a:tc");
+   const contactName=clean(plan.proposal_contact_name).toLowerCase();
+   const explicit=contactName&&contactName===clean(m.display_name).toLowerCase();
+   const values=[
+     m.role_title,
+     m.display_name,
+     clean(m.work_phone)||(explicit?clean(plan.proposal_contact_phone):"")||tbc,
+     clean(m.work_email)||(explicit?clean(plan.proposal_contact_email):"")||tbc
+   ];
    cells.forEach((c,j)=>write(c,values[j]));table14.appendChild(row);
  }
- noteText.set(14,"Confirm the contact details and preferred communication channels with the project team. Reference contact details are marked for verification.");
+ noteText.set(14,"Confirm any missing work contact details and the preferred communication channels with the project team.");
  write(shape(15,18),"ECQ will confirm the document and evidence upload site for this project. We kindly request the list of email addresses to grant access.");
  noteText.set(15,"Confirm the evidence upload site and authorized stakeholder email addresses before granting access.");
  for(const [i,d] of slides)save("ppt/slides/slide"+i+".xml",d);

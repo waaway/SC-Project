@@ -55,7 +55,7 @@ export async function exportTeamProfileTemplate(data){
     if(/^FOR Empyrion Digital$/i.test(t))replaceText(p,"FOR "+customer);
     else if(/^SC202512-03-ECQSG-Team Profile$/i.test(t))replaceText(p,code+"-Team Profile");
     else if(t==="ISO/IEC 27001:2022 Implement and Certificate")replaceText(p,service);
-    else if(/^Versions 3$/i.test(t))replaceText(p,"Version "+(plan.proposal_revision||"1.0"));
+    else if(/^Versions 3$/i.test(t))replaceText(p,"Versions "+(plan.proposal_revision||"1.0"));
     else if(/^Date: 9 April 2026$/i.test(t))replaceText(p,"Date: "+date);
     else if(t==="Nutchaya Aiempai")replaceText(p,plan.prepared_by||"[TO BE CONFIRMED]");
   }
@@ -84,7 +84,8 @@ export async function exportTeamProfileTemplate(data){
   }
   const entries=[];
   for(const [i,m] of members.entries()){
-    const title="A"+(i+1)+": PROFILE OF "+m.display_name.toUpperCase()+" – "+m.role_title.toUpperCase();
+    const displayRole=String(m.role_title||"").replace(/\s+Level\s+\d+\b/ig,"").trim();
+    const title="A"+(i+1)+": PROFILE OF "+m.display_name.toUpperCase()+" – "+displayRole.toUpperCase();
     const anchor="_TeamProfile"+(i+1),orig=originals.find(x=>norm(x.name).toLowerCase()===norm(m.display_name).toLowerCase());
     const fields={"Profile":m.biography,"Educational Qualifications":m.education,"Projects Experience":m.experience,"Skills":list(m.skills),"Certification":m.qualifications};
     const certs=m.certificates||[];
@@ -119,22 +120,55 @@ export async function exportTeamProfileTemplate(data){
     for(const row of rows)body.insertBefore(row,end);
     entries.push({title,anchor});
   }
-  // Reuse the original TOC paragraph styles and hyperlinks, with no stale Word field caches.
+  // Reuse the original TOC paragraph styles and page fields, without clickable links.
   const toc=blocks[10],links=all(toc,"w:hyperlink"),base=links[1].parentNode.cloneNode(true),container=links[0].parentNode.parentNode;
   for(const l of links.slice(1))remove(l.parentNode);
-  for(const p of elements(container))if(p.nodeName==="w:p"&&!txt(p).trim()&&all(p,"w:fldChar").length)remove(p);
+  for(const p of elements(container))if(p.nodeName==="w:p"&&!txt(p).trim()&&!all(p,"w:bookmarkStart").length&&!all(p,"w:bookmarkEnd").length)remove(p);
   const refLinks=[links[0]],pageNodes=[];
   for(const e of entries){
     const p=base.cloneNode(true),link=all(p,"w:hyperlink")[0];link.setAttributeNS(W,"w:anchor",e.anchor);
-    for(const instr of all(link,"w:instrText"))instr.textContent=" PAGEREF "+e.anchor+" \\h ";
+    // Keep the source TOC's black, non-underlined member labels instead of
+    // Word's default blue Hyperlink character style.
+    const titleRun=all(link,"w:r").find(run=>all(run,"w:t").some(node=>node.textContent));
+    if(titleRun){
+      let properties=all(titleRun,"w:rPr")[0];
+      if(!properties){properties=make("w:rPr");titleRun.insertBefore(properties,elements(titleRun)[0]||null);}
+      let color=all(properties,"w:color")[0];if(!color){color=make("w:color");properties.appendChild(color);}
+      color.setAttributeNS(W,"w:val","000000");color.removeAttributeNS(W,"themeColor");
+      let underline=all(properties,"w:u")[0];if(!underline){underline=make("w:u");properties.appendChild(underline);}
+      underline.setAttributeNS(W,"w:val","none");
+    }
+    for(const instr of all(link,"w:instrText"))instr.textContent=" PAGEREF "+e.anchor+" ";
     const texts=all(link,"w:t"),last=texts.at(-1);texts[0].textContent=e.title;for(const t of texts.slice(1,-1))t.textContent="";last.textContent="";container.appendChild(p);refLinks.push(link);
   }
-  for(const link of refLinks){const ts=all(link,"w:t");const n=ts.at(-1);n.textContent="";pageNodes.push(n);}
+  for(const link of refLinks){
+    const ts=all(link,"w:t"),n=ts.at(-1);n.textContent="";
+    // The source template marks the whole PAGEREF field as web-hidden. That
+    // also hides its visible result in exported Word/PDF files once the
+    // hyperlink wrapper is removed, so clear it from the entire field.
+    for(const hidden of all(link,"w:webHidden"))remove(hidden);
+    pageNodes.push(n);
+  }
   // Keep local PAGEREF fields so Word can refresh pagination after edits.
   // Drop the outer TOC field only: rebuilding it would also restore the sample entries.
   for(const tag of ["w:fldChar","w:instrText"])for(const x of all(toc,tag)){
     let parent=x.parentNode;while(parent&&parent!==toc&&parent.nodeName!=="w:hyperlink")parent=parent.parentNode;
     if(parent?.nodeName!=="w:hyperlink")remove(x);
+  }
+  for(const instr of all(toc,"w:instrText"))instr.textContent=instr.textContent.replace(/\\h/g,"");
+  for(const link of all(toc,"w:hyperlink")){
+    const titleRun=all(link,"w:r").find(run=>all(run,"w:t").some(node=>node.textContent));
+    if(!titleRun)continue;
+    let properties=all(titleRun,"w:rPr")[0];if(!properties){properties=make("w:rPr");titleRun.insertBefore(properties,elements(titleRun)[0]||null);}
+    const style=all(properties,"w:rStyle")[0];if(style)remove(style);
+    let color=all(properties,"w:color")[0];if(!color){color=make("w:color");properties.appendChild(color);}color.setAttributeNS(W,"w:val","000000");color.removeAttributeNS(W,"themeColor");
+    let underline=all(properties,"w:u")[0];if(!underline){underline=make("w:u");properties.appendChild(underline);}underline.setAttributeNS(W,"w:val","none");
+  }
+  // Flatten the TOC links to plain text while keeping their PAGE fields and formatting.
+  for(const link of all(toc,"w:hyperlink").reverse()){
+    const parent=link.parentNode;
+    while(link.firstChild)parent.insertBefore(link.firstChild,link);
+    remove(link);
   }
   // Remove orphaned source bookmarks; preserve TOC heading bookmarks.
   const startsMap=new Map(all(body,"w:bookmarkStart").map(n=>[n.getAttribute("w:id"),n]));
@@ -142,7 +176,6 @@ export async function exportTeamProfileTemplate(data){
   for(const [id,a] of startsMap)if(!endsMap.has(id))remove(a);
   for(const [id,b] of endsMap)if(!startsMap.has(id))remove(b);
   for(const p of all(body,"w:p")){p.removeAttribute("w14:paraId");p.removeAttribute("w14:textId");}
-  for(const h of all(body,"w:highlight"))if(h.getAttribute("w:val")==="yellow")remove(h);
   assertProposalDocumentStructure(doc);
   // Remove unselected images and the original document's custom metadata.
   // All relationship-namespace attributes, including legacy VML cover/background images.
