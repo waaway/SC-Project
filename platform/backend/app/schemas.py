@@ -69,6 +69,7 @@ class ChecklistSetupInput(Strict):
         return names
 
 class Answer(Strict):
+    interviewee: str = Field(default="", max_length=200, exclude_if=lambda v: not v)
     status: Literal['unanswered', 'yes', 'partial', 'no', 'na'] = 'unanswered'
     text: str = Field(default='', max_length=20000)
 

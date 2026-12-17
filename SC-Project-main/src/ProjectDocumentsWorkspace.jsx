@@ -1,3 +1,4 @@
+import {auditSchedule} from "../shared/work-calendar.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { nextDocumentWorkflowPage } from "../shared/workflow-order.js";
 import { projectDownloadFilename } from "../shared/download-filenames.js";
@@ -482,11 +483,13 @@ export default function ProjectDocumentsWorkspace({ mode, userRole, userId, init
     }
   };
   const [auditExporting,setAuditExporting]=useState(false);
+  const [auditOverride,setAuditOverride]=useState({});
+  const override=auditOverride.id===projectId?auditOverride:{};
   const downloadAuditPlan=async()=>{
     if(!project||auditExporting)return;
     setAuditExporting(true);setPageError("");setNotice("");
     try{
-      const r=await fetch(`/api/planning/projects/${encodeURIComponent(project.id)}/template-export/audit_plan`);
+      const r=await fetch(`/api/planning/projects/${encodeURIComponent(project.id)}/template-export/audit_plan${override.days?"?"+new URLSearchParams({days:override.days,start:override.start}):""}`);
       if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||"Audit Plan export failed.");
       const url=URL.createObjectURL(await r.blob()),a=document.createElement("a");
       const filename=r.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/i)?.[1]||projectDownloadFilename(project,"audit_plan","docx");
@@ -513,6 +516,8 @@ export default function ProjectDocumentsWorkspace({ mode, userRole, userId, init
     return ()=>{alive=false;};
   },[projectId,canUseAuditInputs,auditRefresh]);
 
+  let auditPreview;
+  if(override.id){try{auditPreview=auditSchedule(override.start,Number(override.days));}catch{/* Invalid input disables export. */}}
   const documentCards = <div className="project-doc-list">{documents.map(document => <DocumentCard key={document.id} document={document} project={project} userRole={userRole} userId={userId} onUpdated={updateDocument} onEdit={editDraft} showIndexing={!isAuditPlan}/>)}</div>;
 
   return <section className="module-page project-documents-page">
@@ -528,6 +533,12 @@ export default function ProjectDocumentsWorkspace({ mode, userRole, userId, init
             {auditInputsLoading&&<p role="status">Checking saved project details…</p>}
             {auditInputsError&&<div className="auth-error" role="alert">{auditInputsError}</div>}
             {auditInputs?.projectId===projectId&&<div className="project-doc-form">
+              <div className="audit-plan-input-grid">
+                <label>Audit start<input type="date" value={override.start??auditInputs.dates[0]??""} onChange={e=>setAuditOverride({id:projectId,start:e.target.value,days:override.days||auditInputs.dates.length||1})}/></label>
+                <label>Working days<input type="number" min="1" max="60" value={override.days??(auditInputs.dates.length||"")} onChange={e=>setAuditOverride({id:projectId,start:override.start??auditInputs.dates[0]??"",days:e.target.value})}/></label>
+                <button className="secondary-button" onClick={()=>setAuditOverride({})}>Use saved dates</button>
+              </div>
+              {override.id&&<p role="status">{auditPreview?"Word draft only · "+auditPreview.join(", ")+" · Timeline unchanged.":"Choose a start date and 1–60 working days."}</p>}
               <dl className="audit-plan-input-grid">
                 <div><dt>Audit schedule</dt><dd>{auditInputs.dates?.length?`${auditInputs.dates.length} working ${auditInputs.dates.length===1?"day":"days"}`:"To confirm"}</dd><dd>{auditInputs.dates?.length?`${auditInputs.dates[0]}${auditInputs.dates.length>1?" to "+auditInputs.dates.at(-1):""}`:"Set dates in Proposal → Timeline"}</dd><dd>{auditInputs.explicit?"Approved audit brief":"Internal Audit activity"}</dd></div>
                 <div><dt>Audit method</dt><dd>{auditInputs.mode==="[TO BE CONFIRMED]"?"To confirm":auditInputs.mode}</dd></div>
@@ -542,7 +553,7 @@ export default function ProjectDocumentsWorkspace({ mode, userRole, userId, init
                 <ProjectDossierWorkspace project={project} fieldIds={auditPlanDossierFields} onSaved={()=>setAuditRefresh(n=>n+1)}/>
               </details>
             </div>}
-            <div className="project-doc-actions"><button className="primary-button" type="button" disabled={auditExporting||auditInputsLoading||auditInputs?.projectId!==projectId||!auditInputs?.hasPlan} onClick={downloadAuditPlan}><ArrowDownToLine size={14}/>{auditExporting?"Preparing…":"Generate & Download Audit Plan (.docx)"}</button>{auditInputs?.projectId===projectId&&(!auditInputs.hasScope||!auditInputs.assigned?.length)&&<button className="secondary-button" type="button" onClick={()=>navigate?.("Manload",projectId)}>Open Manload</button>}{allowedPages.includes("Proposal")&&auditInputs?.projectId===projectId&&(!auditInputs.dates?.length||auditInputs.conflict)&&<button className="secondary-button" type="button" onClick={()=>navigate?.("Proposal",projectId)}>Open Proposal Timeline</button>}</div>
+            <div className="project-doc-actions"><button className="primary-button" type="button" disabled={Boolean(override.id&&!auditPreview)||auditExporting||auditInputsLoading||auditInputs?.projectId!==projectId||!auditInputs?.hasPlan} onClick={downloadAuditPlan}><ArrowDownToLine size={14}/>{auditExporting?"Preparing…":"Generate & Download Audit Plan (.docx)"}</button>{auditInputs?.projectId===projectId&&(!auditInputs.hasScope||!auditInputs.assigned?.length)&&<button className="secondary-button" type="button" onClick={()=>navigate?.("Manload",projectId)}>Open Manload</button>}{allowedPages.includes("Proposal")&&auditInputs?.projectId===projectId&&(!auditInputs.dates?.length||auditInputs.conflict)&&<button className="secondary-button" type="button" onClick={()=>navigate?.("Proposal",projectId)}>Open Proposal Timeline</button>}</div>
           </>}
         </section>}
         {category!=="audit_plan"&&<ExampleTemplatePanel key={projectId} category={category} projectId={projectId}/>}

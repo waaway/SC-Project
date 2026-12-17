@@ -211,17 +211,17 @@ export default function ProjectIntakeWizard({ onClose, onSave, onComplete, allow
     }
   };
 
-  const finish = () => { if (project && manloadResult) onComplete?.(project); };
+  const finish = () => { if (project) onComplete?.(project); };
   const hasResult = Boolean(project);
   return <ModalFrame className="project-intake-modal" labelledBy="project-intake-title" onClose={onClose} busy={busy}>
-      <div className="modal-heading"><div><small>SC WORKSPACE · PROJECT INTAKE</small><h2 id="project-intake-title">{hasResult ? manloadResult ? "Manload generated" : "Review project & generate Manload" : "Create new project"}</h2><p>{hasResult ? `${project.name} · ${project.project_code || project.id}` : "Enter the engagement details and Scope of Work. Generate the Manload after creating the project."}</p></div><button className="icon-button" type="button" onClick={onClose} disabled={busy}><X size={17}/></button></div>
+      <div className="modal-heading"><div><small>SC WORKSPACE · PROJECT INTAKE</small><h2 id="project-intake-title">{hasResult ? manloadResult ? (manloadResult.review?.scope?.method==="activity-review"?"Manload generated":"Provisional Manload") : "Review project & generate Manload" : "Create new project"}</h2><p>{hasResult ? `${project.name} · ${project.project_code || project.id}` : "Enter the engagement details and Scope of Work. Generate the Manload after creating the project."}</p></div><button className="icon-button" type="button" onClick={onClose} disabled={busy}><X size={17}/></button></div>
       {error && <div className="auth-error project-intake-alert"><AlertCircle size={15}/><span>{error}</span></div>}
       {notice && <div className="project-intake-success"><CheckCircle2 size={15}/><span>{notice}</span></div>}
       {!hasResult ? <form onSubmit={submit}>
         <div className="project-intake-grid">
           <label className="field">Customer Name<input required autoFocus maxLength={160} value={customerName} onChange={event => setCustomerName(event.target.value)} placeholder="Enter customer / organization name"/></label>
           <label className="field">Project Code<input required maxLength={80} value={projectCode} onChange={event => setProjectCode(event.target.value)} placeholder="e.g. SC2026-001"/></label>
-          <label className="field">Service Name<select required value={serviceName} onChange={event => setServiceName(event.target.value)}><option value="ISO/IEC 27001:2022 Implement and Certification">ISO/IEC 27001:2022 Implement and Certification</option></select></label>
+          <label className="field">Service Name<select required value={serviceName} onChange={event => setServiceName(event.target.value)}><option value="ISO/IEC 27001:2022 Implement and Certification">ISO/IEC 27001:2022 Implement and Certification</option><option>ISO/IEC 27001:2022 Surveillance</option><option>ISO/IEC 27001:2022 Recertification</option></select></label>
           <label className="field">Project Size<select value={projectSize} onChange={event => setProjectSize(event.target.value)}><option value="S">S · Small</option><option value="M">M · Medium</option><option value="L">L · Large</option></select></label>
           <label className="field">Organization Type<select required value={organizationType} onChange={event => { setOrganizationType(event.target.value); if (event.target.value !== "government") setTorFile(null); }}><option value="private">Private Sector</option><option value="government">Government</option></select></label>
         </div>
@@ -259,7 +259,7 @@ export default function ProjectIntakeWizard({ onClose, onSave, onComplete, allow
           </> : <small>Token usage unavailable.</small>}
         </div>}
         {manloadResult && <div className="project-intake-import-summary">
-          <b><CheckCircle2 size={14}/> Complete Manload generated and saved</b>
+          <b><CheckCircle2 size={14}/> {manloadResult.review?.scope?.method==="activity-review"?"AI-reviewed Manload saved · verify the estimate":"Provisional estimate saved · AI activity review unavailable. Verify effort before finalizing."}</b>
           <div>
             <span>{manloadResult.sectionCount} phase groups</span>
             <span>{manloadResult.phaseCount} activities</span>
@@ -286,7 +286,7 @@ export default function ProjectIntakeWizard({ onClose, onSave, onComplete, allow
           <div className="project-intake-missing">{(extraction.facts?.missing || []).map((item, index) => <div key={`${item.field}-${index}`}><b>{item.field}</b><span>{item.question}</span></div>)}</div>
           <p className="project-intake-footnote">These are AI suggestions, not approved project facts. Review and confirm them before using them in client-facing documents. Existing Manload values remain the source of truth.</p>
         </>}
-        <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose} disabled={busy}>Close</button>{manloadResult ? <button type="button" className="primary-button action-positive" onClick={finish}><ArrowRight size={15}/> Open Manload workspace</button> : <button type="button" className="primary-button action-positive" onClick={retryGeneration} disabled={busy}>{busy ? <><LoaderCircle size={15} className="project-intake-spin"/> Generating Manload...</> : <><Sparkles size={15}/> Generate Manload</>}</button>}</div>
+        <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose} disabled={busy}>Close</button>{error&&!manloadResult&&<button type="button" className="secondary-button" onClick={finish}>Open Manload to import</button>}{manloadResult ? <button type="button" className="primary-button action-positive" onClick={finish}><ArrowRight size={15}/> Open Manload workspace</button> : <button type="button" className="primary-button action-positive" onClick={retryGeneration} disabled={busy}>{busy ? <><LoaderCircle size={15} className="project-intake-spin"/> Generating Manload...</> : <><Sparkles size={15}/> Generate Manload</>}</button>}</div>
       </div>}
   </ModalFrame>;
 }

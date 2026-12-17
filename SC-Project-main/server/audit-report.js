@@ -1,3 +1,4 @@
+import {isCurrentRun} from "./audit-source.js";
 const pending = "[TO BE CONFIRMED]";
 const grades = {
   comply: "C",
@@ -9,10 +10,10 @@ const grades = {
 };
 
 function sourceField(documents, labels) {
-  for (const document of documents) {
+  for (const label of labels) for (const document of documents) {
     for (const line of document.text.split(/\r?\n/)) {
       const field = line.replace(/^\s*(?:[-*]\s+)?/, "").replaceAll("**", "").match(/^(.+?)\s*[:—]\s*(.+)$/);
-      if (!field || !labels.includes(field[1].trim().toLowerCase())) continue;
+      if (!field || field[1].trim().toLowerCase()!==label.toLowerCase()) continue;
       const value = field[2].trim();
       if (value && !/^\[|^(?:TBD|TBC|N\/A)$/i.test(value)) return value;
     }
@@ -22,10 +23,7 @@ function sourceField(documents, labels) {
 
 function checklistResults(assessment, runs) {
   const revision = assessment.current_version;
-  const run = runs.findLast(item =>
-    item.revision === revision && item.stale === false &&
-    (item.processing_mode !== "codex" || ["completed", "completed_with_warnings"].includes(item.status))
-  );
+  const run = runs.findLast(item=>isCurrentRun(item,revision));
   const controls = new Map(assessment.controls.map(control => [control.id, control]));
   const results = new Map((run?.results || []).filter(row => controls.has(row.control_id)).map(row => [row.control_id, row]));
   const failed = new Set([...(run?.analysis_plan?.failed_control_ids || []), ...(run?.analysis_plan?.skipped_control_ids || [])]);
@@ -60,7 +58,7 @@ function checklistResults(assessment, runs) {
 export function buildChecklistAuditReport(project, assessment, runs, documents = []) {
   const { revision, run, controls, counts, findings, unresolved } = checklistResults(assessment, runs);
   const context = assessment.context || {};
-  const company = context.company || pending;
+  const company = context.company || project.client || pending;
   const departments = Array.isArray(context.departments) ? context.departments.join(", ") : context.departments;
   const field = (...labels) => sourceField(documents, labels) || pending;
   const plan = documents.find(document => document.type === "audit_plan");
@@ -153,7 +151,7 @@ export function buildIAClose(project, assessment, runs, documents = []) {
     : String(context.departments || "").split(",").map(item => item.trim()).filter(Boolean);
   const departments = deptList.join(", ");
   const auditDates = field("audit dates", "audit date", "assessment dates");
-  const reportDate = field("audit month", "closing date", "audit dates", "audit date");
+  const reportDate = field("closing meeting date", "closing date", "audit month", "audit dates", "audit date");
   const deliveryMode = field("engagement type", "delivery mode");
   const tableRows = rows.length
     ? rows.map(row => `| ${row.key} | ${row.criteria} | ${row.finding} |`)
@@ -260,8 +258,9 @@ export function buildIAClose(project, assessment, runs, documents = []) {
       ].join("\n"),
       "## Conclusion",
       "Summary 1 — Based on the assessment of applicable requirements and information security controls, all identified findings should be carefully considered and appropriately addressed to support the continual improvement of the organization's Information Security Management System (ISMS).",
-      `Summary 2 — The consulting team concludes that, provided the organization implements the recommended improvement actions and maintains the effectiveness and continuity of its ISMS, it will be capable of achieving the objectives of certification assessment in accordance with the international standard ${stdName} — and further enhancing the protection of information assets within the organization.`,
-      "Recommended Outcome — Implement cybersecurity controls as planned; Use technology to drive processes instead of manual tracking",
+      unresolved.length ? `Summary 2 — ${unresolved.length} controls need review. The assessment is incomplete.` :
+        "Summary 2 — Confirm the recorded findings with the responsible teams before issuing the report.",
+      "Recommended Outcome — Assign owners and due dates for confirmed findings and verify corrective actions.",
       `Next Step — Please help to respond Corrective Action Request (CAR) by ${field("CAR due date", "corrective action due date", "CAR response due")}`,
       "Prepared By — E-CQURITY (Thailand) Co., Ltd.",
       `Prepared Date — ${reportDate}`,

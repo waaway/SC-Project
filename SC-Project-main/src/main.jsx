@@ -23,8 +23,8 @@ import { workflowOrder, workflowPagesWithDocumentSteps } from "../shared/workflo
 
 const workflow = [
   { name: "Manload", desc: "Project intake & scope", icon: FolderKanban, tone: "mint" },
-  { name: "Proposal", desc: "Proposal & quotation", icon: FileText, tone: "blue" },
   { name: "Team Profile", desc: "Review the delivery team", icon: Users, tone: "violet" },
+  { name: "Proposal", desc: "Proposal & quotation", icon: FileText, tone: "blue" },
   { name: "Kick-off", desc: "Project initiation", icon: CalendarDays, tone: "violet" },
   { name: "Audit Plan", desc: "Internal audit schedule and agenda", icon: ClipboardCheck, tone: "blue" },
   { name: "Audit Checklist", desc: "Control assessment", icon: ClipboardCheck, tone: "mint" },

@@ -398,12 +398,14 @@ def export(controls,answers,manifest,results=None,questions=None,stale=False,unr
                     'response_schema_invalid':'response did not match the required format',
                     'evidence_reference_invalid':'response referenced an invalid evidence ID'}.get(code,'AI assessment did not complete')
             details=[f'Review incomplete: {reason}. Reassess to retry.']
+            if code=='control_coverage_invalid':
+                details.append('Error: control_coverage_invalid (รหัสข้อไม่ตรง)')
         else:
             details=['Not assessed.']
         e(sheet,f'{r["answer"]}{row}',answers[cid]['text'])
         e(sheet,f'{r["result"]}{row}','\n'.join(x for x in details if x))
         result_cells[sheet].append(f'{r["result"]}{row}')
-        e(sheet,f'{r["owner"]}{row}',(department_overrides or {}).get(cid,c['department']))
+        e(sheet,f'{r["owner"]}{row}',' · '.join(filter(None,[(department_overrides or {}).get(cid,c['department']),answers[cid].get('interviewee','')])))
         if cid in qs:e(sheet,f'B{row}',qs[cid])
         if grade in GRADES:e(sheet,f'{r["marks"][GRADES.index(grade)]}{row}',MARKS[GRADES.index(grade)])
     editor.expose_control_rows(refs)
@@ -411,7 +413,7 @@ def export(controls,answers,manifest,results=None,questions=None,stale=False,unr
         excel.white_cell_fills(editor.parts,root,result_cells[sheet],unlock=True)
         excel.unprotect_sheet(root)
     _dashboard(editor,refs,grades,stale)
-    editor.result_colors(refs,explicit_white=True,static_only=True)
+    editor.result_colors(refs,explicit_white=False,static_only=False)
     return editor.finish(manifest)
 
 
@@ -483,7 +485,7 @@ def import_answers(data,controls,manifest,original_answers,expected_export):
             cell=ws[f'{ref["answer"]}{row}']
             if cell.data_type=='f':raise ValueError('Answer cells must contain literal text, not formulas')
             value='' if cell.value is None else str(cell.value)
-            answers[cid]=Answer(status=original_answers[cid]['status'],text=value).model_dump()
+            answers[cid]=Answer(status=original_answers[cid]['status'],text=value,interviewee=original_answers[cid].get('interviewee','')).model_dump()
         return answers
     except (KeyError,TypeError,json.JSONDecodeError) as exc:
         raise ValueError('Missing or invalid original SC assessment metadata') from exc

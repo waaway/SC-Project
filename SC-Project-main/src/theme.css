@@ -447,3 +447,13 @@
 :root[data-theme="light"] .project-intake-scope-warnings small { color: #80602b; }
 :root[data-theme="light"] .project-tor-download { background: #ffffff; border-color: #d5dce5; color: #303b4c; }
 :root[data-theme="light"] .project-tor-download:hover { border-color: #bd1720; color: #202938; }
+
+:root[data-theme="light"] .kickoff-panel {
+  --panel-raised: var(--panel-soft);
+}
+:root[data-theme="light"] .kickoff-panel :is(.kickoff-project-summary > div,.kickoff-readiness-item) {
+  background: var(--panel-soft);
+  color: var(--text);
+}
+:root[data-theme="light"] .kickoff-panel .is-ready svg {color:#137447}
+:root[data-theme="light"] .kickoff-panel .kickoff-primary-actions span {color:var(--text-muted)}

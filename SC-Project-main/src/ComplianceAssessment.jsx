@@ -65,11 +65,12 @@ export default function ComplianceAssessment({ projects = [], initialProjectId =
   }, [initialProjectId, availableProjects]);
   useEffect(() => {
     let active = true;
-    setPreviewOpen(false); setAssessment(null); setAssessmentRun(null); setDraft({}); setEvidence([]); setError(""); setNotice("");
+    setDepartments(""); setPreviewOpen(false); setAssessment(null); setAssessmentRun(null); setDraft({}); setEvidence([]); setError(""); setNotice("");
     if (!projectId) return () => { active = false; };
     api(`${endpoint}/assessment`).then(data => {
       if (!active) return;
       const value = data.assessment;
+      if(!value&&data.departments?.length)setDepartments(current=>current||data.departments.join(", "));
       setAssessment(value);
       if (value) {
         setDraft(toAuditNotes(value.answers || {})); setProcessingMode("codex");
@@ -220,7 +221,7 @@ export default function ComplianceAssessment({ projects = [], initialProjectId =
 
   return <section className="module-page compliance-page">
     <div className="module-heading"><span className="module-icon mint"><ShieldCheck size={24}/></span><div><small>SC WORKSPACE / AUDIT CHECKLIST</small><h2>Audit Checklist</h2><p>Import a checklist, record audit notes, and assess each control with AI.</p></div></div>
-    {error && <div className="notice"><AlertTriangle size={18}/><div><b>Unable to complete this action</b><p>{error}</p></div></div>}
+    {error && <div role="alert" className="notice"><AlertTriangle size={18}/><div><b>Unable to complete this action</b><p>{error}</p></div></div>}
     {notice && <div className="notice"><Check size={18}/><div><p>{notice}</p></div></div>}
     <section className="panel">
       <div className="panel-heading"><div><h3>Project and checklist</h3><p>Each assessment is linked to its project and saved in this workspace.</p></div></div>
@@ -229,7 +230,7 @@ export default function ComplianceAssessment({ projects = [], initialProjectId =
         {assessment ? <div className="audit-field"><span>Standard</span><strong>{assessment.standard_name} · {assessment.standard_version}</strong></div> : <label className="audit-field">Standard<select value={standardId} onChange={e=>setStandardId(e.target.value)}><option value="">Select a standard</option>{standards.map(s=><option key={s.id} value={s.id}>{s.name} · {s.version} ({s.controls?.length || 0} controls)</option>)}</select></label>}
       </div>
       {!assessment && project && <>
-        {!standards.length && <form className="panel" onSubmit={importStandard}><div className="panel-heading"><div><h3>Import Excel checklist</h3><p>Your checklist is stored in this workspace.</p></div></div><div className="audit-grid three"><label className="audit-field">Standard name<input required value={standardName} onChange={e=>setStandardName(e.target.value)} placeholder="ISO/IEC 27001"/></label><label className="audit-field">Version<input required value={standardVersion} onChange={e=>setStandardVersion(e.target.value)} placeholder="2022"/></label><label className="audit-field">Excel file (.xlsx)<input required type="file" accept=".xlsx" onChange={e=>setFile(e.target.files?.[0] || null)}/></label></div><button className="primary-button" disabled={busy || !file}><Upload size={15}/>Import checklist</button></form>}
+        {<form className="panel" onSubmit={importStandard}><div className="panel-heading"><div><h3>Import Excel checklist</h3><p>Use the original SC Clause 4–10 and Annex 5–8 workbook, or a table with Control ID, Requirement, Department, Answer, Status and Result.</p></div></div><div className="audit-grid three"><label className="audit-field">Standard name<input required value={standardName} onChange={e=>setStandardName(e.target.value)} placeholder="ISO/IEC 27001"/></label><label className="audit-field">Version<input required value={standardVersion} onChange={e=>setStandardVersion(e.target.value)} placeholder="2022"/></label><label className="audit-field">Excel file (.xlsx)<input required type="file" accept=".xlsx" onChange={e=>setFile(e.target.files?.[0] || null)}/></label></div><button className="primary-button" disabled={busy || !file}><Upload size={15}/>Import checklist</button></form>}
         {standards.length>0 && <form onSubmit={createAssessment} className="audit-grid three">
           <label className="audit-field">Business type<input required value={businessType} onChange={e=>setBusinessType(e.target.value)} placeholder="Enter the client’s business type"/></label>
           <label className="audit-field">Departments (comma separated)<input required value={departments} onChange={e=>setDepartments(e.target.value)} placeholder="Departments in scope"/></label>
@@ -253,7 +254,7 @@ export default function ComplianceAssessment({ projects = [], initialProjectId =
 
         <div className="compliance-filter"><Search size={15}/><input value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Search clauses or audit notes"/></div>
         {previewOpen && <ExcelPreview load={api} key={`${assessment.id}:${assessment.current_version}`} url={`${endpoint}/assessment/${assessment.id}/${run?.processing_mode === "codex" ? `agent-runs/${encodeURIComponent(run.id)}/preview` : "preview"}`} onClose={() => setPreviewOpen(false)}/>}
-        <ClauseReview key={assessment.id} controls={controls} draft={draft} busy={busy} run={assessmentRun} runIsCurrent={Boolean(run)} revision={assessment.current_version} processingMode={processingMode} savedAnswers={assessment.answers} evidence={evidence} onUploadEvidence={uploadEvidence} onDeleteEvidence={deleteEvidence} evidenceDownloadUrl={evidenceDownloadUrl} onReviewNote={reviewNote} onAnswer={(id, text) => { setDraft(current => ({...current, [id]: {...(current[id] || {status:"unanswered"}), text}})); }}/>
+        <ClauseReview key={assessment.id} controls={controls} draft={draft} busy={busy} run={assessmentRun} runIsCurrent={Boolean(run)} revision={assessment.current_version} processingMode={processingMode} savedAnswers={assessment.answers} evidence={evidence} onUploadEvidence={uploadEvidence} onDeleteEvidence={deleteEvidence} evidenceDownloadUrl={evidenceDownloadUrl} onReviewNote={reviewNote} onInterviewee={(id,interviewee)=>setDraft(current=>({...current,[id]:{status:"unanswered",text:"",...current[id],interviewee}}))} onAnswer={(id, text) => { setDraft(current => ({...current, [id]: {...(current[id] || {status:"unanswered"}), text}})); }}/>
       </section>
     </>}
   </section>;

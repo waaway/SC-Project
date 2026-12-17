@@ -10,7 +10,7 @@ function formatBytes(bytes) {
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export default function ClauseReview({ controls, draft, busy, run, runIsCurrent, revision, processingMode, savedAnswers, evidence = [], onUploadEvidence, onDeleteEvidence, evidenceDownloadUrl, onAnswer, onReviewNote }) {
+export default function ClauseReview({ controls, draft, busy, run, runIsCurrent, revision, processingMode, savedAnswers, evidence = [], onUploadEvidence, onDeleteEvidence, evidenceDownloadUrl, onInterviewee, onAnswer, onReviewNote }) {
   const [selected, setSelected] = useState("");
   const [reviews, setReviews] = useState({});
   const [error, setError] = useState("");
@@ -130,6 +130,7 @@ export default function ClauseReview({ controls, draft, busy, run, runIsCurrent,
     {!control ? <p>No controls match your search.</p> : <article className="clause-detail">
       <header className="clause-title"><div><small>CLAUSE / CONTROL {control.id}</small><h3>{control.requirement.split("\n")[0]}</h3></div><span className="clause-grade">{historical ? `Previous: ${grade}` : grade}</span></header>
       <details className="clause-requirement"><summary>Standard reference</summary><p>{control.requirement}</p></details>
+      <label className="audit-field">Client interviewee<input maxLength={200} disabled={busy} value={draft[control.id]?.interviewee||""} placeholder="Name for this clause or Annex control" onChange={event=>onInterviewee(control.id,event.target.value)}/></label>
       <div className="clause-note-header">
         <label className="audit-field clause-note-label" htmlFor={`audit-note-${control.id}`}>Audit note</label>
         <label className="md-toggle" title="Render and type Audit Note as Markdown (.md)">

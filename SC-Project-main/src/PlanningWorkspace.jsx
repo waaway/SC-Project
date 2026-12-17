@@ -1,7 +1,7 @@
 import { ActionDialog, useConfirmation } from "./AppDialog.jsx";
 import { proposeTimeline } from "../shared/timeline-plan.js";
 import { planningTask, planningWorksheet, workingDaysBetween } from "../server/planning-data.js";
-import { isProposalFieldEditable, proposalReadinessBlocker } from "../shared/proposal.js";
+import { missingProposalFields, isProposalFieldEditable, proposalReadinessBlocker } from "../shared/proposal.js";
 import { kickoffReadiness as getKickoffReadiness } from "../shared/kickoff-readiness.js";
 import { kickoffScope } from "../shared/kickoff-scope.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -46,7 +46,7 @@ function proposalTimestamp(value) {
 
 function ProposalReviewFields({draft,readOnly,onChange}) {
   const [activeSection,setActiveSection]=useState(undefined);
-  const isMissing=field=>!field.value?.trim()||field.value.trim()==="[TO BE CONFIRMED]";
+  const isMissing=field=>missingProposalFields({fields:[field]}).length>0;
   const fieldsBySection=new Map();
   const sourceFields=[];
   for(const field of draft.fields){
@@ -442,7 +442,7 @@ export default function PlanningWorkspace({mode,reportProfile,userRole,userId,al
       }
       await loadWorkspace(projectId,{preserveView:true});
       if(!includeHeader)setPlanDraft(pendingHeader);
-      if(continueToProposal)navigate("Proposal",projectId);
+      if(continueToProposal)navigate(canOpenTeamProfile?"Team Profile":"Proposal",projectId);
       else setTrackingSaved(true);
       return true;
     }catch(e){setError(e.message);return false;}finally{setSaving(false);}
@@ -454,14 +454,14 @@ export default function PlanningWorkspace({mode,reportProfile,userRole,userId,al
       const data=await readResponse(await fetch(`/api/planning/projects/${encodeURIComponent(projectId)}/manload/reopen`,{method:"POST"}));
       if(data.project)setProjects(current=>current.map(project=>project.id===data.project.id?{...project,...data.project}:project));
       await loadWorkspace(projectId);
-      setNotice(mode==="team_profile"?"Manload is editable again. You can now update the project team.":"Manload is editable again. Finalize & Continue to Proposal when your changes are ready.");
+      setNotice(mode==="team_profile"?"Manload is editable again. You can now update the project team.":"Manload is editable again. Finalize & Continue when your changes are ready.");
     }catch(e){setError(e.message);}finally{setReopeningManload(false);}
   };
   const deletePhase=async p=>{
     const row=phaseRows.find(item=>item.clientKey===p.clientKey);
     if(!row?.id){setPhaseRows(rows=>rows.filter(item=>item.clientKey!==p.clientKey));return;}
     if(!await confirm({title:"Delete task?",description:`This removes ${p.phaseCode} — ${p.phaseName} and its allocations from the worksheet.`,confirmLabel:"Delete task",intent:"danger"}))return;
-    setError("");setNotice("");try{await readResponse(await fetch(`/api/planning/phases/${row.id}`,{method:"DELETE"}));await loadWorkspace(projectId);setNotice("Phase deleted.");}catch(e){setError(e.message);}
+    setError("");setNotice("");try{await readResponse(await fetch(`/api/planning/phases/${row.id}`,{method:"DELETE"}));setPhaseRows(rows=>rows.filter(item=>item.id!==row.id));setNotice("Task deleted. Other edits are preserved.");}catch(e){setError(e.message);}
   };
   const updateManloadTeamStructure=async(nextDrafts)=>{
     if(saving)return;
@@ -540,9 +540,9 @@ export default function PlanningWorkspace({mode,reportProfile,userRole,userId,al
     setNotice("Team assignment removed from the draft. Save Manload to apply the changes.");
   };
   const addSection=async()=>{
-    const sectionName=`Phase ${sections.length+1}`;
+    let n=sections.length+1;while(sections.some(s=>s.section_name==="Phase "+n))n++;const sectionName="Phase "+n;
     setSaving(true);setError("");setNotice("");
-    try{await readResponse(await fetch(`/api/planning/projects/${encodeURIComponent(projectId)}/sections`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({sectionName,durationDays:0})}));await loadWorkspace(projectId);setNotice("Phase group added.");}
+    try{const result=await readResponse(await fetch(`/api/planning/projects/${encodeURIComponent(projectId)}/sections`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({sectionName,durationDays:0})}));setSections(current=>[...current,...result.planning.sections.filter(s=>!current.some(old=>old.id===s.id)).map(s=>({...s,clientKey:"section-"+s.id,dirty:false}))]);setNotice("Phase group added.");}
     catch(e){setError(e.message);}finally{setSaving(false);}
   };
   const updateSection=(id,key,value)=>setSections(items=>items.map(item=>item.id===id?{...item,[key]:value,dirty:true}:item));
@@ -551,7 +551,7 @@ export default function PlanningWorkspace({mode,reportProfile,userRole,userId,al
     if(phaseRows.some(row=>row.sectionId===section.id)){setError("Delete the tasks in this Phase before deleting the Phase.");return;}
     if(!await confirm({title:"Delete phase group?",description:`This removes the phase group “${section.section_name}” from Manload.`,confirmLabel:"Delete phase",intent:"danger"}))return;
     setSaving(true);setError("");setNotice("");
-    try{await readResponse(await fetch(`/api/planning/sections/${section.id}`,{method:"DELETE"}));await loadWorkspace(projectId);setNotice("Phase deleted.");}
+    try{await readResponse(await fetch(`/api/planning/sections/${section.id}`,{method:"DELETE"}));setSections(current=>current.filter(s=>s.id!==section.id));setNotice("Phase deleted.");}
     catch(e){setError(e.message);}finally{setSaving(false);}
   };
   const addTask=section=>{
@@ -684,6 +684,15 @@ export default function PlanningWorkspace({mode,reportProfile,userRole,userId,al
   };
   const confirmManloadDownload=()=>{setManloadDownloadConfirmOpen(false);downloadTemplate();};
   const updateDocumentStatus=async(doc,reviewStatus)=>{
+    if(reviewStatus==="Issued"){
+      const draft=readProposalDraft(doc.content_markdown);
+      const missing=missingProposalFields(draft);
+      if(!draft||missing.length||isStaleProposal(draft)||timelineDirty||timelineIncomplete){
+        setError(missing.length?"Complete these fields before issuing: "+missing.map(f=>f.label).join(", "):"Save the Timeline and regenerate the Proposal before issuing.");
+        return;
+      }
+      if(!await confirm({title:"Issue this Proposal?",description:"This revision will become read-only. Create a new draft to make later changes.",confirmLabel:"Issue Proposal"}))return;
+    }
     setError("");setNotice("");try{
       const data=await readResponse(await fetch(`/api/planning/documents/${doc.id}`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({reviewStatus})}));
       setWorkspace(current=>current?{...current,documents:current.documents.map(d=>d.id===doc.id?data.document:d)}:current);setNotice(`Document marked ${reviewStatus.toLowerCase()}.`);
@@ -714,7 +723,7 @@ export default function PlanningWorkspace({mode,reportProfile,userRole,userId,al
   const timelineIncomplete=phaseRows.some(row=>!(workingDaysBetween(row.startDate,row.endDate)>0));
   const proposalBlocker=proposalReadinessBlocker({hasManloadAccess:allowedPages.includes("Manload"),hasPlan:Boolean(workspace?.plan),activityCount:workspace?.phases?.length||0,timelineDirty,timelineIncomplete});
   const selectedDraft=readProposalDraft(selectedProposal?.content_markdown);
-  const proposalConfirmations=selectedDraft?.fields.filter(field=>!field.value?.trim()||field.value.trim()==="[TO BE CONFIRMED]").length||0;
+  const proposalConfirmations=missingProposalFields(selectedDraft).length;
   const latestKickoffProposal=workspace?.documents?.find(document=>document.document_type==="proposal");
   const latestKickoffDraft=readProposalDraft(latestKickoffProposal?.content_markdown);
   const latestProposalStale=latestKickoffDraft?isStaleProposal(latestKickoffDraft):false;
@@ -769,7 +778,7 @@ export default function PlanningWorkspace({mode,reportProfile,userRole,userId,al
             </div>}
             <div className="planning-actions team-profile-project-actions"><button className="secondary-button" type="button" onClick={addManloadTeamSlot} disabled={saving||projectTeamReadOnly||manloadTeamDrafts.length>=50}><Plus size={14}/>Add project member</button><button className="secondary-button" type="button" onClick={saveProjectTeam} disabled={saving||projectTeamReadOnly||!manloadTeamDirty}><Save size={14}/>{saving?"Saving...":"Save project team"}</button><button className="primary-button" type="button" onClick={async()=>{if(manloadTeamDrafts.some(member=>!member.displayName.trim()||!member.roleTitle.trim())){setError("Choose a role and person for every project team slot before generating the Team Profile.");return;}if(manloadTeamDirty&&!await saveProjectTeam())return;await downloadTemplate("team_profile");}} disabled={saving||templateExporting||manloadTeamDrafts.length===0||manloadTeamDrafts.some(member=>!member.displayName.trim()||!member.roleTitle.trim())}><ArrowDownToLine size={14}/>{templateExporting?"Generating...":"Generate and Download Team Profile (.docx)"}</button></div>
           </section>
-          {mode==="team_profile"&&allowedPages.includes("Kick-off")&&<div className="planning-actions proposal-next-step"><span>{workspace.teamProfileStatus?.current&&!manloadTeamDirty?"Review the downloaded Team Profile, then continue to Kick-off.":"Generate and download the current Team Profile before continuing."}</span><button className="primary-button" type="button" disabled={!workspace.teamProfileStatus?.current||manloadTeamDirty} onClick={()=>navigate("Kick-off",projectId)}><CheckCircle2 size={14}/>Continue to Kick-off</button></div>}
+          {mode==="team_profile"&&allowedPages.includes("Proposal")&&<div className="planning-actions proposal-next-step"><span>{manloadTeamDirty?"Save the team first.":"Review the team before creating your Proposal."}</span><button className="primary-button" type="button" disabled={saving||manloadTeamDirty} onClick={()=>navigate("Proposal",projectId)}>Continue to Proposal</button></div>}
         </>}
         {mode==="setup"&&<>
           <section className={`manload-mode-banner ${manloadReadOnly?"is-readonly":"is-editing"}`} role="status" aria-live="polite">
@@ -782,6 +791,7 @@ export default function PlanningWorkspace({mode,reportProfile,userRole,userId,al
             <summary>Import Manload Workbook</summary>
             <div className="planning-form">
               <div className="manload-import-picker"><input id="manload-workbook-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={event=>{setManloadImportFile(event.target.files?.[0]||null);setManloadImportPreview(null);setError("");}}/><button className="secondary-button" type="button" onClick={previewManloadImport} disabled={!manloadImportFile||manloadImporting}><Upload size={14}/>{manloadImporting?"Reading workbook...":"Preview Workbook"}</button></div>
+              {error&&manloadImportFile&&<div role="alert" className="auth-error">{error}</div>}
               {manloadImportPreview&&<div className="manload-import-preview">
                 <div className="manload-import-summary"><b>{manloadImportFile?.name||"Manload workbook"}</b><span>Customer: {manloadImportPreview.parsed.projectIdentity.customer||"—"}</span><span>Project code: {manloadImportPreview.parsed.projectIdentity.projectCode||"—"}</span><span>Project: {manloadImportPreview.parsed.projectIdentity.projectName||"—"}</span><span>Team: {manloadImportPreview.parsed.team.map(member=>`${member.name} (${member.role})`).join(", ")||"None"}</span><span>Service Name: {manloadImportPreview.parsed.header.serviceName||"—"}</span><span>Security Consultant: {manloadImportPreview.parsed.header.securityConsultant||"—"}</span><span>Revision: {manloadImportPreview.parsed.header.revision||"—"}</span><span>Prepared by: {manloadImportPreview.parsed.header.preparedBy||"—"}</span></div>
                 <div className="manload-import-sheets">{[["onsite",manloadImportPreview.parsed.sheets.onsite]].map(([key,sheet])=><article key={key}><h4>Manload Plan &amp; Tracking</h4><p>Date: {sheet.date||"—"} · Scope: {sheet.scope||"—"}</p>{sheet.sections.map(section=><div className="manload-import-section" key={section.name}><b>{section.name} · {section.durationDays} days</b><ul>{section.tasks.map(task=><li key={task.code}><span>{task.code} · {task.description}</span><small>{task.paymentTerms?`Payment terms: ${task.paymentTerms} · `:""}Manday: {task.mandays??Object.values(task.allocations).reduce((sum,value)=>sum+Number(value.offsiteDays||0)+Number(value.onsiteDays||0),0)} · {Object.entries(task.allocations).map(([name,value])=>`${name}: ${value.offsiteDays===""?"blank":value.offsiteDays} offsite / ${value.onsiteDays===""?"blank":value.onsiteDays} onsite`).join("; ")||"No team days"}</small></li>)}</ul></div>)}</article>)}</div>
@@ -886,7 +896,7 @@ export default function PlanningWorkspace({mode,reportProfile,userRole,userId,al
             <div className="planning-actions manload-save-footer"><span className="manload-save-status" role="status">{trackingSaved&&!hasUnsavedWork()&&<><CheckCircle2 size={15}/> Tracking saved</>}</span><button className="primary-button" type="button" onClick={()=>saveManloadWorksheet({includeHeader:true})} disabled={saving}><Save size={14}/>{saving?"Saving...":"Save Tracking"}</button></div>
           </section>
           </fieldset>
-          {manloadReadOnly?<section className="panel planning-panel manload-next-step manload-complete-note"><div className="panel-heading"><div><h3>Manload Plan & Tracking complete</h3></div><CheckCircle2 size={20}/></div><div className="planning-actions manload-bottom-actions"><button className="secondary-button" type="button" onClick={()=>setManloadDownloadConfirmOpen(true)}><ArrowDownToLine size={14}/>Export Manload Workbook (.xlsx)</button></div></section>:<section className="panel planning-panel manload-next-step"><div className="panel-heading"><div><h3>Finalize Manload</h3></div></div><div className="planning-actions manload-bottom-actions"><button className="secondary-button" type="button" onClick={()=>setManloadDownloadConfirmOpen(true)}><ArrowDownToLine size={14}/>Export Manload Workbook (.xlsx)</button><button className="primary-button" type="button" onClick={()=>saveManloadWorksheet({includeHeader:true,continueToProposal:true})} disabled={saving||!allowedPages.includes("Proposal")}><CheckCircle2 size={14}/>{saving?"Saving Manload...":"Finalize &amp; Continue to Proposal"}</button></div></section>}
+          {manloadReadOnly?<section className="panel planning-panel manload-next-step manload-complete-note"><div className="panel-heading"><div><h3>Manload Plan & Tracking complete</h3></div><CheckCircle2 size={20}/></div><div className="planning-actions manload-bottom-actions"><button className="secondary-button" type="button" onClick={()=>setManloadDownloadConfirmOpen(true)}><ArrowDownToLine size={14}/>Export Manload Workbook (.xlsx)</button></div></section>:<section className="panel planning-panel manload-next-step"><div className="panel-heading"><div><h3>Finalize Manload</h3></div></div><div className="planning-actions manload-bottom-actions"><button className="secondary-button" type="button" onClick={()=>setManloadDownloadConfirmOpen(true)}><ArrowDownToLine size={14}/>Export Manload Workbook (.xlsx)</button><button className="primary-button" type="button" onClick={()=>saveManloadWorksheet({includeHeader:true,continueToProposal:true})} disabled={saving||(!canOpenTeamProfile&&!allowedPages.includes("Proposal"))}><CheckCircle2 size={14}/>{saving?"Saving Manload...":canOpenTeamProfile?"Finalize & Continue to Team Profile":"Finalize & Continue to Proposal"}</button></div></section>}
 
         </>}
 
@@ -902,6 +912,7 @@ export default function PlanningWorkspace({mode,reportProfile,userRole,userId,al
             </details>
             <div className="panel-heading" id="proposal-timeline"><div><h3>Activity schedule</h3><p>Man-days and activities come from Manload; review each date before saving.</p></div></div>
             <div className="planning-grid two">
+              <small>Thai calendar · weekends and fixed holidays excluded. Check substitute and special holidays before saving.</small>
               <InputField label="Project start date" type="date" value={timelineStart} onChange={setTimelineStart}/>
               <div className="planning-actions"><button className="primary-button" type="button" disabled={!timelineStart||saving||templateExporting} onClick={buildTimeline}><Sparkles size={14}/> Generate Proposed Timeline</button></div>
             </div>
@@ -960,6 +971,8 @@ export default function PlanningWorkspace({mode,reportProfile,userRole,userId,al
             </label>}
             {[selectedProposal].map(d=><article className="planning-document" key={d.id}>
             <div className="planning-document-heading"><div><small>{documentLabels[d.document_type]} · {proposalTimestamp(d.created_at)}</small><h4 tabIndex={-1} ref={d.id===generatedProposalId?proposalDraftHeading:null}>{d.title}</h4></div><span className={`planning-state ${d.review_status==="Issued"?"approved":"pending"}`}>{d.review_status}</span></div>
+            {d.review_status==="Issued"&&<p>Issued revisions are read-only. Create a new draft to make changes.</p>}
+            {d.review_status==="Reviewed"&&proposalConfirmations>0&&<p role="alert">Complete {proposalConfirmations} pending fields before issuing.</p>}
             {d.document_type==="proposal"&&readProposalDraft(d.content_markdown)?(()=>{
               const proposal=readProposalDraft(d.content_markdown);
               const canEdit=d.review_status!=="Issued"&&(d.created_by===userId||canReview);
@@ -989,7 +1002,7 @@ export default function PlanningWorkspace({mode,reportProfile,userRole,userId,al
                       const className=index===0?"primary-button":"secondary-button";
                       const save=canEdit&&dirty;
                       const actionLabel=save?"Save & download Word":label;
-                      return <button key={format} className={className} type="button" disabled={busy} onClick={()=>saveProposalDocument(d.id,{download:format,save})}>
+                      return <button key={format} className={className} type="button" disabled={busy||(d.review_status!=="Issued"&&(stale||timelineDirty||needsSchedule))} onClick={()=>saveProposalDocument(d.id,{download:format,save})}>
                         <ArrowDownToLine size={14}/>{actionLabel}
                       </button>;
                     })}
@@ -1001,14 +1014,10 @@ export default function PlanningWorkspace({mode,reportProfile,userRole,userId,al
           </article>)}</div>}
         </section>}
 
-        {mode==="proposal"&&(canOpenTeamProfile||allowedPages.includes("Kick-off"))&&<div className="planning-actions proposal-next-step">
-          {!canOpenTeamProfile?<span role="status">Team Profile access is required. Ask your workspace administrator for access.</span>:<>
-            {!latestKickoffProposal&&<span>Create a Proposal draft before generating Kick-off.</span>}
-            {latestProposalStale&&<span>Update the Proposal with the latest Manload and Timeline before generating Kick-off.</span>}
-            <button className="secondary-button" type="button" disabled={saving||templateExporting||generating||proposalSavingId!==null} onClick={async()=>{
-              if(await confirmDiscard())navigate("Team Profile",projectId);
-            }}>Continue to Team Profile</button>
-          </>}
+        {mode==="proposal"&&allowedPages.includes("Kick-off")&&<div className="planning-actions proposal-next-step">
+          <button className="secondary-button" type="button" disabled={saving||generating||proposalSavingId!==null} onClick={async()=>{
+            if(await confirmDiscard())navigate("Kick-off",projectId);
+          }}>Continue to Kick-off</button>
         </div>}
 
         {mode==="kickoff"&&<>

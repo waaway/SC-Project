@@ -138,6 +138,45 @@ test("High bug fixes: audit status reset, RBAC parity, custom role access, proje
   assert.equal(projStatus, 201);
   const projectId = projBody.project.id;
 
+  // A single exported sheet must not double the allocations when imported.
+  const pathForPlan="/api/planning/projects/"+projectId;
+  const {exportPlanningProjectDocument}=await import("../server/documents.js");
+  const {buffer}=await exportPlanningProjectDocument("manload",{
+    project:projBody.project,plan:{manload_customer_name:"Acme Corp",manload_project_code:"HBF-001",manload_project_name:"Fixture",manload_service_name:projBody.project.service_name},
+    sections:[{id:1,section_name:"QA phase",duration_days:5}],
+    team:[{id:1,position:0,display_name:"QA Person",role_title:"QA Role Level 1"}],
+    phases:[{section_id:1,phase_code:"A1",phase_name:"QA check",duration_days:2,member_allocations:JSON.stringify({onsiteSheet:{1:{onsiteDays:1,offsiteDays:0.5}}})}]
+  });
+  const {default:Excel}=await import("exceljs");
+  const wb=new Excel.Workbook();await wb.xlsx.load(buffer);
+  wb.worksheets[0].name="Custom delivery worksheet";
+  wb.addWorksheet("Cover");
+  const preview=await api(adminCookie,"POST",pathForPlan+"/manload/import-preview",{base64:Buffer.from(await wb.xlsx.writeBuffer()).toString("base64")});
+  assert.equal(preview.status,200,preview.body.error);
+  const applied=await api(adminCookie,"POST",pathForPlan+"/manload/import-apply",{token:preview.body.token});
+  assert.equal(applied.status,200,applied.body.error);
+  assert.equal(applied.body.planning.phases[0].mandays,1.5);
+  assert.equal(applied.body.planning.phases[0].duration_days,2);
+  const person=await api(adminCookie,"POST","/api/team-profiles",{displayName:"QA Person",title:"QA Role",level:"1",responsibilities:"Review evidence"});
+  assert.equal(person.status,201,person.body.error);
+  assert.equal(person.body.profile.responsibilities,"Review evidence");
+  const timeline=await api(adminCookie,"PUT",pathForPlan+"/timeline",{tasks:[{id:applied.body.planning.phases[0].id,startDate:"2027-05-06",endDate:"2027-05-07"}]});
+  assert.equal(timeline.status,200,timeline.body.error);
+  const generated=await api(adminCookie,"POST",pathForPlan+"/documents",{documentType:"proposal"});
+  assert.equal(generated.status,201,generated.body.error);
+  const proposal=generated.body.document;
+  const fields=JSON.parse(proposal.content_markdown).fields;
+  assert.equal(fields.find(f=>f.id==="member-0")?.responsibilities,"Review evidence");
+  const docPath="/api/planning/documents/"+proposal.id;
+  assert.equal((await api(adminCookie,"PATCH",docPath,{reviewStatus:"Reviewed"})).status,200);
+  const blocked=await api(adminCookie,"PATCH",docPath,{reviewStatus:"Issued"});
+  assert.equal(blocked.status,409);
+  assert.match(blocked.body.error,/Complete before issuing/);
+  const surveillance=await api(adminCookie,"POST","/api/projects",{customerName:"QA",projectCode:"QA-SURV",organizationType:"private",serviceName:"ISO/IEC 27001:2022 Surveillance",scopeOfWork:"Surveillance audit"});
+  assert.equal(surveillance.status,201,surveillance.body.error);
+  const result=await api(adminCookie,"POST","/api/planning/projects/"+surveillance.body.project.id+"/manload/generate",{sowText:"Surveillance audit",confirmLocalAIProcessing:true});
+  assert.equal(result.status,409,result.body.error);
+  assert.match(result.body.error,/No approved surveillance/);
   // 2. Link a compliance assessment & generate a checklist-driven Audit Report
   assert.equal((await api(adminCookie, "POST", `/api/compliance/projects/${projectId}/assessment`, { standard_id: "std-1", context: {} })).status, 201);
   const { status: genStatus, body: genBody } = await api(adminCookie, "POST", `/api/audit/projects/${projectId}/documents`, { documentType: "audit_report" });

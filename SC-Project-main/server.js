@@ -1,3 +1,6 @@
+import {engagementType,services} from "./shared/engagement.js";
+import {mergeManloadWorksheetAllocations} from "./shared/manload.js";
+import {missingProposalFields,scheduleMatches} from "./shared/proposal.js";
 import { normalizeReportProfile } from "./shared/report-profile.js";
 import { projectDownloadFilename } from "./shared/download-filenames.js";
 import { formatProfessionalRole, normalizeProfileLevel } from "./shared/team-profile.js";
@@ -12,6 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes, createHash } from "node:crypto";
 import fs from "node:fs";
+import {isCurrentRun,timelineSource} from "./server/audit-source.js";
 import { buildChecklistAuditReport, buildIAClose } from "./server/audit-report.js";
 import {
   createProjectDocumentMarkdown,
@@ -43,7 +47,7 @@ import { exportTechnicalProposalDocx, validateProposalDraft } from "./server/pro
 import { suggestKickoffDeliveryActivities } from "./server/kickoff-delivery.js";
 import { kickoffScope } from "./shared/kickoff-scope.js";
 import { workflowOrder } from "./shared/workflow-order.js";
-import { auditPlanInputs, auditPlanDetails } from "./server/audit-plan-template.js";
+import { auditPlanInputs, auditPlanDetails, scopeDepartments } from "./server/audit-plan-template.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Load optional local environment variables without adding a runtime dependency. Secrets stay server-side.
@@ -909,6 +913,15 @@ async function generateChecklistAuditReport(req, res, isIAClose) {
       ORDER BY CASE review_status WHEN 'Issued' THEN 0 ELSE 1 END, id DESC LIMIT 1`).get(project.id, type);
     return [planning, imported].filter(Boolean).map(doc => ({ ...doc, type }));
   });
+  if(!Array.isArray(runs)||!Array.isArray(assessment?.controls)||!assessment.controls.length||
+     !runs.some(item=>isCurrentRun(item,assessment.current_version))){
+    return res.status(409).json({error:"Assess the current Checklist revision before generating this document."});
+  }
+  if(hasWorkflowPage(req.user,"Manload")){
+    const data=planningProjectData(project.id,req.user);
+    const brief=hasWorkflowPage(req.user,"Audit Report")?db.prepare("SELECT * FROM audit_project_briefs WHERE project_id=? AND is_approved=1").get(project.id):null;
+    sourceDocuments.unshift({type:"timeline",text:timelineSource({...data,brief})});
+  }
   const buildReport = isIAClose ? buildIAClose : buildChecklistAuditReport;
   const {title, content} = buildReport(project, assessment, runs, sourceDocuments);
   const documentType = isIAClose ? "close_summary" : "audit_report";
@@ -1091,7 +1104,7 @@ function getPlanningTeam(projectId) {
   return db.prepare("SELECT id,display_name,role_title,biography,education,qualifications,experience,position,created_at,updated_at FROM project_team_members WHERE project_id=? ORDER BY position,id").all(projectId);
 }
 function getPlanningProfiles(projectId,includeCertificates=false) {
-  const lookup=db.prepare("SELECT id,title,level,biography,education,experience,skills_json,certifications_json,work_phone,work_email FROM people WHERE active=1 AND consent_status<>'withdrawn' AND display_name=?");
+  const lookup=db.prepare("SELECT id,title,level,responsibilities,biography,education,experience,skills_json,certifications_json,work_phone,work_email FROM people WHERE active=1 AND consent_status<>'withdrawn' AND display_name=?");
   const parseList=value=>{try{const v=JSON.parse(value);return Array.isArray(v)?v:[];}catch{return [];}};
   return getPlanningTeam(projectId).filter(member=>member.display_name.trim()).map(member=>{
     const candidates=lookup.all(member.display_name);
@@ -1100,7 +1113,7 @@ function getPlanningProfiles(projectId,includeCertificates=false) {
     if(matches.length!==1)return {...member,biography:"",education:"",experience:"",qualifications:"",skills:[],certificates:[],profileUnavailable:true};
     const p=matches[0];
     const certificates=includeCertificates?db.prepare("SELECT title,original_name,filename FROM team_profile_certificates WHERE person_id=? ORDER BY id").all(p.id).map(c=>({title:c.title,original_name:c.original_name,bytes:fs.readFileSync(path.join(teamCertificatesDir,path.basename(c.filename)))})):[];
-    return {...member,profileId:p.id,biography:p.biography,education:p.education,experience:p.experience,skills:parseList(p.skills_json),qualifications:parseList(p.certifications_json).join("\n"),certificates,work_phone:p.work_phone,work_email:p.work_email};
+    return {...member,profileId:p.id,responsibilities:p.responsibilities,biography:p.biography,education:p.education,experience:p.experience,skills:parseList(p.skills_json),qualifications:parseList(p.certifications_json).join("\n"),certificates,work_phone:p.work_phone,work_email:p.work_email};
   });
 }
 function teamProfileSourceSignature(projectId) {
@@ -1140,8 +1153,18 @@ function getManloadTemplateData(){
   }
   return manloadTemplateDataPromise;
 }
-async function ensureManloadTemplateRows(projectId,userId){
-  const template=await getManloadTemplateData();
+async function referenceForProject(project){
+  const type=engagementType(project.service_name,project.scope_of_work);
+  if(type==="implementation")return getManloadTemplateData();
+  const file=process.env["SC_"+type.toUpperCase()+"_MANLOAD_TEMPLATE_PATH"];
+  if(!file)return null;
+  const parsed=await parseManloadWorkbook(await fs.promises.readFile(file,"base64"));
+  if(engagementType(parsed.header.serviceName,parsed.header.serviceName)!==type)throw Error("Reference workbook service does not match the project.");
+  return parsed;
+}
+async function ensureManloadTemplateRows(projectId,userId,template){
+  if(!template)template=await referenceForProject(db.prepare("SELECT service_name,scope_of_work FROM projects WHERE id=?").get(projectId));
+  if(!template)return;
   db.exec("BEGIN IMMEDIATE");
   try{
     const sectionCount=db.prepare("SELECT COUNT(*) AS count FROM project_plan_sections WHERE project_id=?").get(projectId).count;
@@ -1283,18 +1306,19 @@ app.post("/api/planning/projects/:projectId/manload/generate", requireAuth, requ
   };
   try{
     stage("prepare");
-    await ensureManloadTemplateRows(req.planningProject.id,req.user.id);
+    const type=engagementType(req.planningProject.service_name,sowText);
+    const template=await referenceForProject({...req.planningProject,service_name:services[type]});
+    if(!template)return reply(409,{error:"No approved "+type+" reference is configured. Open Manload and import a matching workbook. No implementation estimate was saved."});
+    await ensureManloadTemplateRows(req.planningProject.id,req.user.id,template);
     stage("scope");
     const extracted=await extractSowFacts(sowText,{chatImpl:aiUsage.chat});
     const facts=extracted.facts||{};
-    const template=await getManloadTemplateData();
     const existingPlan=db.prepare("SELECT * FROM project_plans WHERE project_id=?").get(req.planningProject.id)||{};
     const customer=String(req.body.customerName||existingPlan.manload_customer_name||req.planningProject.client||"").trim();
     const projectCode=String(req.body.projectCode||existingPlan.manload_project_code||req.planningProject.id).trim();
     if(!customer)return reply(400,{error:"Enter the Customer Name before generating Manload."});
     const standard="ISO/IEC 27001:2022";
-    const serviceName=String(req.body.serviceName||req.planningProject.service_name||standard+" Implement and Certification").trim();
-    if(serviceName!==standard+" Implement and Certification")throw new Error("The selected Service Name is not supported yet.");
+    const serviceName=services[type];
     const scopeWarnings=detectScopeWarnings(sowText);
     const suppliedScope=String(req.body.scopeOfWork||req.planningProject.scope_of_work||sowText)
       .trim()
@@ -1303,7 +1327,7 @@ app.post("/api/planning/projects/:projectId/manload/generate", requireAuth, requ
       .replace(/^['"]+|['"]+$/g,"")
       .trim();
     const projectName=serviceName;
-    const departments=facts.scope?.departments||[];
+    const departments=facts.scope?.departments?.length?facts.scope.departments:scopeDepartments("",req.body.scopeOfWork,sowText);
     const departmentCount=facts.scope?.department_count??null;
     const headcount=facts.scope?.headcount_in_scope??null;
     const thirdParties=facts.scope?.third_parties||[];
@@ -1459,6 +1483,10 @@ app.post("/api/planning/projects/:projectId/manload/import-preview", requireAuth
   try{
     const parsed=await parseManloadWorkbook(raw);
     const project=req.planningProject;
+    const expected=engagementType(project.service_name,project.scope_of_work);
+    const workbookService=parsed.header.serviceName;
+    if(expected!=="implementation"&&workbookService&&engagementType(workbookService,workbookService)!==expected)
+      return res.status(409).json({error:"Workbook service does not match this "+expected+" project. Check Service Name in C6."});
     const existingCounts={sections:db.prepare("SELECT COUNT(*) AS count FROM project_plan_sections WHERE project_id=?").get(project.id).count,phases:db.prepare("SELECT COUNT(*) AS count FROM project_plan_phases WHERE project_id=?").get(project.id).count,team:db.prepare("SELECT COUNT(*) AS count FROM project_team_members WHERE project_id=?").get(project.id).count,hasPlan:Boolean(db.prepare("SELECT 1 FROM project_plans WHERE project_id=?").get(project.id))};
     const token=randomBytes(24).toString("hex");
     for(const [key,value] of manloadImportPreviews)if(value.expiresAt<Date.now())manloadImportPreviews.delete(key);
@@ -1490,7 +1518,7 @@ app.post("/api/planning/projects/:projectId/manload/import-apply", requireAuth, 
     const resolveTeamId=label=>{const slot=String(label||"").match(/^\[Unnamed slot (\d+)\]$/i);return slot?teamIds.get(`slot:${slot[1]}`):teamIds.get(`name:${normalizeTeamName(label)}`);};
     for(const existing of oldTeam)if(!retained.has(existing.id))db.prepare("DELETE FROM project_team_members WHERE id=?").run(existing.id);
     const insertSection=db.prepare("INSERT INTO project_plan_sections(project_id,section_name,duration_days,position,created_by,updated_by) VALUES(?,?,?,?,?,?)");
-    const insertPhase=db.prepare("INSERT INTO project_plan_phases(project_id,section_id,phase_code,phase_name,start_date,end_date,duration_days,mandays,onsite_days,offsite_days,payment_terms,member_allocations,responsible_members,position,created_by,updated_by) VALUES(?,?,?,?,'','',0,?,?,?,?,?,?,?, ?,?)");
+    const insertPhase=db.prepare("INSERT INTO project_plan_phases(project_id,section_id,phase_code,phase_name,start_date,end_date,duration_days,mandays,onsite_days,offsite_days,payment_terms,member_allocations,responsible_members,position,created_by,updated_by) VALUES(?,?,?,?,'','',?,?,?,?,?,?,?,?, ?,?)");
     let taskPosition=0;
     imported.sheets.onsite.sections.forEach((section,index)=>{
       const sectionId=Number(insertSection.run(req.planningProject.id,section.name,section.durationDays,index,req.user.id,req.user.id).lastInsertRowid);
@@ -1499,12 +1527,12 @@ app.post("/api/planning/projects/:projectId/manload/import-apply", requireAuth, 
         const onsiteTasks=imported.sheets.onsite.sections[index].tasks,offsiteTasks=imported.sheets.offsite.sections[index].tasks;
         for(const [name,values] of Object.entries(onsiteTasks[taskIndex].allocations)){const id=resolveTeamId(name);if(id!==undefined)onsiteAllocations[String(id)]={offsiteDays:values.offsiteDays,onsiteDays:values.onsiteDays};}
         for(const [name,values] of Object.entries(offsiteTasks[taskIndex].allocations)){const id=resolveTeamId(name);if(id!==undefined)offsiteAllocations[String(id)]={offsiteDays:values.offsiteDays,onsiteDays:values.onsiteDays};}
-        const memberAllocations={onsiteSheet:onsiteAllocations,offsiteSheet:offsiteAllocations,legacyShared:{}};
-        const all=[...Object.values(onsiteAllocations),...Object.values(offsiteAllocations)];
+        const memberAllocations=mergeManloadWorksheetAllocations({onsiteSheet:onsiteAllocations,offsiteSheet:offsiteAllocations});
+        const all=Object.values(memberAllocations.onsiteSheet);
         const onsiteDays=all.reduce((sum,item)=>sum+Number(item.onsiteDays||0),0),offsiteDays=all.reduce((sum,item)=>sum+Number(item.offsiteDays||0),0);
         const responsible=imported.team.filter(member=>{const memberId=member.name?teamIds.get(`name:${normalizeTeamName(member.name)}`):teamIds.get(`slot:${member.slot+1}`),a=onsiteAllocations[String(memberId)]||{},b=offsiteAllocations[String(memberId)]||{};return Number(a.onsiteDays||0)+Number(a.offsiteDays||0)+Number(b.onsiteDays||0)+Number(b.offsiteDays||0)>0;}).map(member=>member.name).filter(Boolean).join(", ");
         const mandays=Object.keys(onsiteAllocations).length||Object.keys(offsiteAllocations).length?onsiteDays+offsiteDays:Number(task.mandays||0);
-        insertPhase.run(req.planningProject.id,sectionId,task.code,task.description,mandays,onsiteDays,offsiteDays,task.paymentTerms,JSON.stringify(memberAllocations),responsible,taskPosition++,req.user.id,req.user.id);
+        insertPhase.run(req.planningProject.id,sectionId,task.code,task.description,task.durationDays||0,mandays,onsiteDays,offsiteDays,task.paymentTerms,JSON.stringify(memberAllocations),responsible,taskPosition++,req.user.id,req.user.id);
       });
     });
     const header=imported.header,onsite=imported.sheets.onsite,offsite=imported.sheets.offsite;
@@ -1642,8 +1670,12 @@ app.get("/api/planning/projects/:projectId/template-export/:documentType", requi
       }
       res.setHeader("X-SC-Kickoff-Delivery",deliveryActivities?.size?"local-ai":"activity-plan");
     }
+    if(documentType==="audit_plan"&&req.query.days!=null){
+      try{auditPlanInputs({phases,team,brief,plan,auditStart:req.query.start,auditDays:req.query.days});}
+      catch(error){return res.status(400).json({error:error.message});}
+    }
     const auditDossier=documentType==="audit_plan"?getProjectDossier(db,project.id):null;
-    const output=await exportPlanningProjectDocument(documentType,{project,brief,plan,phases,sections,team,deliveryActivities,client:auditDossier?.client,engagement:auditDossier?.engagement});
+    const output=await exportPlanningProjectDocument(documentType,{project,brief,plan,phases,sections,team,deliveryActivities,...(documentType==="audit_plan"?{auditStart:req.query.start,auditDays:req.query.days}:{}),client:auditDossier?.client,engagement:auditDossier?.engagement});
     if(documentType==="team_profile")db.prepare(`INSERT INTO project_team_profile_exports(project_id,source_signature,generated_by,generated_at) VALUES(?,?,?,CURRENT_TIMESTAMP)
       ON CONFLICT(project_id) DO UPDATE SET source_signature=excluded.source_signature,generated_by=excluded.generated_by,generated_at=CURRENT_TIMESTAMP`).run(project.id,teamProfileSourceSignature(project.id),req.user.id);
     logAction(req.user.id,"EXPORT_PLANNING_TEMPLATE","project",project.id);
@@ -1895,7 +1927,7 @@ app.post("/api/planning/projects/:projectId/documents", requireAuth, requirePlan
   if(unassigned.length)return res.status(409).json({error:"Complete the assigned team names and roles in Manload. Affected activities: "+unassigned.join(", ")});
   if(!phases.length) return res.status(409).json({error:"Add at least one project phase before generating planning documents."});
   if(["org_chart","team_profile"].includes(documentType)&&!team.length) return res.status(409).json({error:"Add project team members before generating this document."});
-  if(documentType==="timeline"&&phases.some(phase=>!(phase.workingDays>0))) return res.status(409).json({error:"Add start and end dates to every phase before generating the Timeline."});
+  if(["timeline","proposal"].includes(documentType)&&phases.some(phase=>!(phase.workingDays>0))) return res.status(409).json({error:"Add start and end dates to every phase before generating the Timeline."});
   const durationDays=db.prepare("SELECT SUM(duration_days) AS total FROM project_plan_sections WHERE project_id=?").get(req.planningProject.id).total??plan.planned_duration_days;
   const phaseTotals={durationDays,worksheet,mandays:phases.reduce((n,p)=>n+p.mandays,0),onsiteDays:phases.reduce((n,p)=>n+p.onsite_days,0),offsiteDays:phases.reduce((n,p)=>n+p.offsite_days,0)};
   const selectedProjectTeam=["proposal","team_profile"].includes(documentType)?team.map(({display_name,role_title,biography,education,qualifications})=>({display_name,role_title,biography,education,qualifications})): ["manload","org_chart","kickoff"].includes(documentType)?team.map(({display_name,role_title})=>({display_name,role_title})):[];
@@ -1972,12 +2004,20 @@ app.put("/api/planning/documents/:documentId/content", requireAuth, (req,res) =>
 });
 app.patch("/api/planning/documents/:documentId", requireAuth, requireAuditReviewer, (req,res) => {
   const id=Number(req.params.documentId);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:"Invalid document ID."});
-  const doc=db.prepare("SELECT id,project_id,document_type,review_status FROM planning_documents WHERE id=?").get(id);if(!doc)return res.status(404).json({error:"Generated document not found."});
+  const doc=db.prepare("SELECT id,project_id,document_type,review_status,content_markdown FROM planning_documents WHERE id=?").get(id);if(!doc)return res.status(404).json({error:"Generated document not found."});
   const page=planningDocumentPages[doc.document_type];if(!hasWorkflowPage(req.user,page))return res.status(403).json({error:`You do not have permission to review ${page} documents.`});
   if(!canAccessProject(req.user,doc.project_id))return res.status(403).json({error:"You do not have access to this project."});
   const reviewStatus=cleanAuditField(req.body.reviewStatus,20);if(!new Set(["Draft","Reviewed","Issued"]).has(reviewStatus))return res.status(400).json({error:"Invalid document review status."});
   if(reviewStatus!=="Draft"&&!["admin","manager","reviewer"].includes(req.user.role))return res.status(403).json({error:"A Reviewer, Manager, or Admin must review and issue planning documents."});
   if(doc.review_status==="Issued")return res.status(409).json({error:"Issued documents cannot be reopened. Generate a new revision instead."});
+  if(reviewStatus==="Issued"&&doc.document_type==="proposal"){
+    const draft=validateProposalDraft(doc.content_markdown);
+    if(!draft?.fields.some(field=>field.id.startsWith("member-")))return res.status(409).json({error:"Assign the project team before issuing."});
+    const missing=missingProposalFields(draft);
+    if(!draft||missing.length)return res.status(409).json({error:missing.length?"Complete before issuing: "+missing.map(f=>f.label).join(", "):"Regenerate this Proposal before issuing."});
+    const phases=db.prepare("SELECT phase_code,phase_name,start_date,end_date FROM project_plan_phases WHERE project_id=?").all(doc.project_id);
+    if(!scheduleMatches(draft,phases))return res.status(409).json({error:"The Proposal does not match the saved Timeline. Create a new revision."});
+  }
   if(reviewStatus==="Issued"&&doc.review_status!=="Reviewed")return res.status(409).json({error:"Review the draft before marking it issued."});
   db.prepare("UPDATE planning_documents SET review_status=?,reviewed_by=?,reviewed_at=CASE WHEN ?='Draft' THEN NULL ELSE CURRENT_TIMESTAMP END WHERE id=?").run(reviewStatus,reviewStatus==="Draft"?null:req.user.id,reviewStatus,id);
   logAction(req.user.id,reviewStatus==="Issued"?"ISSUE_PLANNING_DOCUMENT":"REVIEW_PLANNING_DOCUMENT","planning_document",String(id));
@@ -2208,14 +2248,10 @@ async function loadProjectFindings(projectId) {
   try {
     const signal = AbortSignal.timeout(5000);
     const [assessmentRes, runsRes] = await Promise.all([fetch(resource, { headers, signal }), fetch(`${resource}/runs`, { headers, signal })]);
-    if (!assessmentRes.ok || !runsRes.ok) return [];
-    const [assessment, runs] = await Promise.all([assessmentRes.json(), runsRes.json()]);
-    if (!assessment || !Array.isArray(runs) || !runs.length) return [];
-    const matchingRun = runs.findLast(item =>
-      item.revision === assessment.current_version && item.stale === false &&
-      (item.processing_mode !== "codex" || ["completed", "completed_with_warnings"].includes(item.status))
-    ) || runs.at(-1);
-    if (!matchingRun) return [];
+    if (!assessmentRes.ok || !runsRes.ok)throw Error("Checklist unavailable");
+    const [assessment,runs]=await Promise.all([assessmentRes.json(),runsRes.json()]);
+    const matchingRun=runs.findLast(item=>isCurrentRun(item,assessment.current_version));
+    if(!matchingRun)throw Error("No current assessment");
     const controls = new Map((assessment.controls || []).map(control => [control.id, control]));
     const failed = new Set([...(matchingRun.analysis_plan?.failed_control_ids || []), ...(matchingRun.analysis_plan?.skipped_control_ids || [])]);
     const classMap = { ofi: "OFI", nc_minor: "Minor NC", nc_major: "Major NC" };
@@ -2240,7 +2276,7 @@ async function loadProjectFindings(projectId) {
     }
     return mapped;
   } catch {
-    return [];
+    throw Object.assign(Error("Cannot verify current findings. Check the assessment service and reassess the current revision."),{status:409,expose:true});
   }
 }
 
@@ -2573,7 +2609,7 @@ app.post("/api/ai/chat", requireAuth, requireAIAccess, aiLimiter, async (req, re
   }
 });
 
-const teamProfileColumns="id,display_name,title,level,biography,education,experience,languages_json,skills_json,certifications_json,active";
+const teamProfileColumns="id,display_name,title,level,responsibilities,biography,education,experience,languages_json,skills_json,certifications_json,active";
 function readTeamWorkContact(body, current={work_phone:"",work_email:""}) {
   const phone=Object.hasOwn(body,"workPhone")?String(body.workPhone??"").trim():current.work_phone;
   const email=Object.hasOwn(body,"workEmail")?String(body.workEmail??"").trim():current.work_email;
@@ -2598,7 +2634,7 @@ app.post("/api/team-profiles", requireAuth, (req,res) => {
   if(!name||name.length>120||!title||title.length>120||!level)return res.status(400).json({error:"Enter a team member name, role title and a level from 1 to 999."});
   const contact=readTeamWorkContact(req.body);
   if(contact.error)return res.status(400).json({error:contact.error});
-  const result=db.prepare("INSERT INTO people(display_name,title,level,languages_json,biography,education,experience,skills_json,certifications_json,work_phone,work_email,created_by,updated_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)").run(name,title,level,asJsonList(req.body.languages),biography,education,experience,asJsonList(req.body.skills),asJsonList(req.body.certifications),contact.phone,contact.email,req.user.id,req.user.id);
+  const result=db.prepare("INSERT INTO people(display_name,title,level,languages_json,biography,education,experience,skills_json,certifications_json,work_phone,work_email,responsibilities,created_by,updated_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(name,title,level,asJsonList(req.body.languages),biography,education,experience,asJsonList(req.body.skills),asJsonList(req.body.certifications),contact.phone,contact.email,String(req.body.responsibilities||"").trim().slice(0,2000),req.user.id,req.user.id);
   logAction(req.user.id,"CREATE_TEAM_PROFILE","team_profile",String(result.lastInsertRowid));
   res.status(201).json({profile:db.prepare(`SELECT ${teamProfileColumns},work_phone,work_email FROM people WHERE id=?`).get(result.lastInsertRowid)});
 });
@@ -2668,7 +2704,7 @@ app.put("/api/team-profiles/:id", requireAuth, (req,res) => {
   const languages=Object.hasOwn(req.body,"languages")?asJsonList(req.body.languages):current.languages_json;
   const contact=readTeamWorkContact(req.body,current);
   if(contact.error)return res.status(400).json({error:contact.error});
-  db.prepare("UPDATE people SET display_name=?,title=?,level=?,languages_json=?,biography=?,education=?,experience=?,skills_json=?,certifications_json=?,work_phone=?,work_email=?,active=?,updated_by=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(name,title,level,languages,biography,education,experience,asJsonList(req.body.skills),asJsonList(req.body.certifications),contact.phone,contact.email,active,req.user.id,id);
+  db.prepare("UPDATE people SET display_name=?,title=?,level=?,languages_json=?,biography=?,education=?,experience=?,skills_json=?,certifications_json=?,work_phone=?,work_email=?,responsibilities=COALESCE(?,responsibilities),active=?,updated_by=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").run(name,title,level,languages,biography,education,experience,asJsonList(req.body.skills),asJsonList(req.body.certifications),contact.phone,contact.email,req.body.responsibilities==null?null:String(req.body.responsibilities).trim().slice(0,2000),active,req.user.id,id);
   logAction(req.user.id,"UPDATE_TEAM_PROFILE","team_profile",String(id)); res.json({profile:db.prepare(`SELECT ${teamProfileColumns},work_phone,work_email FROM people WHERE id=?`).get(id)});
 });
 
@@ -2735,7 +2771,11 @@ app.post("/api/compliance/standards/import", requireAuth, requireCompliancePage,
 });
 app.get("/api/compliance/projects/:projectId/assessment", requireAuth, requireCompliancePage, requireComplianceProject, async (req,res) => {
   const link = db.prepare("SELECT assessment_id FROM project_assessments WHERE project_id=?").get(req.complianceProject.id);
-  if (!link) return res.json({ assessment: null });
+  if (!link) {
+    const plan=hasWorkflowPage(req.user,"Manload")?db.prepare("SELECT * FROM project_plans WHERE project_id=?").get(req.complianceProject.id):null;
+    const departments=plan?auditPlanDetails({project:req.complianceProject,plan,engagement:getProjectDossier(db,req.complianceProject.id)?.engagement}).departments:[];
+    return res.json({assessment:null,departments});
+  }
   const base=(process.env.COMPLIANCE_API_URL||"http://127.0.0.1:8001").replace(/\/+$/,"");
   const headers={};if(process.env.COMPLIANCE_API_KEY)headers.Authorization=`Bearer ${process.env.COMPLIANCE_API_KEY}`;
   try{const upstream=await fetch(`${base}/api/assessments/${encodeURIComponent(link.assessment_id)}`,{headers,signal:AbortSignal.timeout(30000)});const text=await upstream.text();if(!upstream.ok)return res.status(upstream.status).type(upstream.headers.get("content-type")||"application/json").send(text);res.json({assessment:JSON.parse(text)});}
@@ -2852,15 +2892,15 @@ app.post("/api/projects", requireAuth, async (req, res) => {
   if (!hasWorkflowPage(req.user,"Projects")) return res.status(403).json({error:"You do not have permission to create projects."});
   const client = String(req.body.customerName || req.body.client || "").trim();
   const projectCode = String(req.body.projectCode || "").trim();
-  const serviceName = String(req.body.serviceName || "").trim();
+  let serviceName = String(req.body.serviceName || "").trim();
   const organizationType = String(req.body.organizationType || "").trim().toLowerCase();
   const scopeOfWork = String(req.body.scopeOfWork || "").trim();
   const projectSize = String(req.body.projectSize || "M").trim().toUpperCase();
   const owner = String(req.body.owner || req.user.username).trim();
-  const allowedService = "ISO/IEC 27001:2022 Implement and Certification";
+  const allowedServices = Object.values(services);
   if (!client || client.length > 160) return res.status(400).json({error:"Enter a Customer Name (maximum 160 characters)."});
   if (!projectCode || projectCode.length > 80) return res.status(400).json({error:"Enter a Project Code (maximum 80 characters)."});
-  if (serviceName !== allowedService) return res.status(400).json({error:"Choose a valid Service Name."});
+  if (!allowedServices.includes(serviceName)) return res.status(400).json({error:"Choose a valid Service Name."});
   if (!["private","government"].includes(organizationType)) return res.status(400).json({error:"Choose Private Sector or Government."});
   if (!["S","M","L"].includes(projectSize)) return res.status(400).json({error:"Choose project size S, M or L."});
   if (scopeOfWork.length > 20000) return res.status(400).json({error:"Scope of Work must not exceed 20,000 characters."});
@@ -2884,6 +2924,7 @@ app.post("/api/projects", requireAuth, async (req, res) => {
   }
   if (!scopeOfWork && !torFile) return res.status(400).json({error:"Enter a Scope of Work or attach a readable TOR document."});
   const id = "SC-" + new Date().getFullYear().toString().slice(-2) + "-" + randomBytes(3).toString("hex").toUpperCase();
+  serviceName=services[engagementType(serviceName,scopeOfWork+"\n"+torExtractedText)];
   const name = `${client} - ${serviceName}`.slice(0,160);
   const initials = owner.split(/\s+/).map(s => s[0] || "").join("").slice(0,2).toUpperCase() || "SC";
   const manloadLocked=0;
@@ -3116,7 +3157,7 @@ app.use((error,req,res,next)=>{
   console.error("API request failed:",error);
   if(res.headersSent)return next(error);
   const status=Number.isInteger(error.status)&&error.status>=400&&error.status<600?error.status:500;
-  res.status(status).json({error:status===413?"The uploaded workbook is too large. Choose an XLSX file under 13 MB.":status===400?"The request body could not be read. Please choose the workbook again.":"The server could not complete this request. Check the server log for details."});
+  res.status(status).json({error:error.expose&&status===409?error.message:status===413?"The uploaded workbook is too large. Choose an XLSX file under 13 MB.":status===400?"The request body could not be read. Please choose the workbook again.":"The server could not complete this request. Check the server log for details."});
 });
 if (process.env.NODE_ENV === "production") {
   app.use(express.static(path.join(__dirname, "dist"), {

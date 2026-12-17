@@ -83,6 +83,19 @@ def preview(data, sheet=None, page=1):
 
 def parse_standard(data, mapping):
     wb = read(data)
+    # Accept the original SC workbook only after verifying all control headings and questions.
+    from . import native_sc
+    if tuple(wb.sheetnames) == native_sc.SHEETS and not mapping.get("columns"):
+        _, refs = native_sc.source()
+        controls = []
+        for cid, ref in refs.items():
+            ws = wb[ref["sheet"]]
+            heading, question = (str(ws[ref[k]+str(ref["row"])].value or "").strip()
+                                 for k in ("req", "question"))
+            if heading+"\n\n"+question != ref["requirement"]:
+                raise ValueError(f'{ref["sheet"]} row {ref["row"]}: unexpected requirement for {cid}')
+            controls.append(dict(id=cid, requirement=ref["requirement"], department="All", row=ref["row"]))
+        return controls, dict(export_profile=native_sc.PROFILE, sheet=native_sc.SHEETS[2])
     sheet = mapping.get('sheet', wb.sheetnames[0])
     row = mapping.get('header_row', 1)
     if sheet == META or sheet not in wb.sheetnames or not isinstance(row, int) or row < 1:
@@ -95,6 +108,16 @@ def parse_standard(data, mapping):
     if set(fields) - {'id','requirement','department','answer','status','result','question'}:
         raise ValueError('Unknown column mapping')
     headers = [c.value for c in ws[row]]
+    aliases = {"id":{"id","clause","clause id","control no","control ref","control id","ข้อกำหนดเลขที่"},
+               "requirement":{"requirement","description","control description","ข้อกำหนด"},
+               "department":{"department","owner","แผนก"}, "answer":{"answer","audit note","คำตอบ"},
+               "status":{"status","สถานะ"}, "result":{"result","finding","ผลการตรวจ"}}
+    for key, names in aliases.items():
+        if key in mapping.get("columns", {}) or fields[key] in headers:
+            continue
+        found = [h for h in headers if str(h).strip().lower().rstrip(".:") in names]
+        if len(found) == 1:
+            fields[key] = found[0]
     columns = {}
     for key, label in fields.items():
         if headers.count(label) != 1:
@@ -389,7 +412,7 @@ def import_answers(data, mapping, controls, manifest, original_answers=None, dep
         if len(str(value or '')) > 20000:
             raise ValueError('Answer exceeds 20000 characters')
         try:
-            answers[c['id']] = Answer(status=str(status).lower().strip(), text=str(value) if value is not None else '').model_dump()
+            answers[c['id']] = Answer(interviewee=(original_answers or {}).get(c['id'],{}).get('interviewee',''), status=str(status).lower().strip(), text=str(value) if value is not None else '').model_dump()
         except ValidationError as exc:
             raise ValueError(f"Invalid answer for {c['id']}") from exc
     return answers

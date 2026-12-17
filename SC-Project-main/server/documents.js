@@ -797,8 +797,8 @@ async function exportPlanningManload(data) {
     }
     const set=(cell,value)=>{sheet.getCell(cell).value=value??"";};
     const plan=data.plan;
-    const customer=plan.manload_customer_name||"",projectCode=plan.manload_project_code||"",projectName=plan.manload_project_name||"";
-    set("B2","Customer Name:");set("C2",customer);set("B3","Project code:");set("C3",projectCode);set("B4","Date:");set("C4",parseIsoDate(spec.date)||"");set("B5","Project Name:");set("C5",projectName);set("B6","Service Name:");set("C6",plan.manload_service_name||"");
+    const customer=plan.manload_customer_name||data.project?.client||"",projectCode=plan.manload_project_code||data.project?.project_code||"",projectName=plan.manload_project_name||data.project?.name||"";
+    set("B2","Customer Name:");set("C2",customer);set("B3","Project code:");set("C3",projectCode);set("B4","Date:");set("C4",parseIsoDate(spec.date)||"");set("B5","Project Name:");set("C5",projectName);set("B6","Service Name:");set("C6",plan.manload_service_name||data.project?.service_name||"");
     set("B7","Scope of work");set("C7",spec.scope);set("B8","Security Consultant:");set("C8",plan.security_consultant);set("B9","Revision:");set("C9",plan.proposal_revision);set("B10","Prepared by:");set("C10",plan.prepared_by);
     set("F12","Quality and Other Standard Planned MD");
     const allocationHeadings=Array.from({length:allocationSlots},(_,slot)=>manloadAllocationHeadings(slot)).flat();
@@ -837,6 +837,7 @@ async function exportPlanningManload(data) {
       }else{
         const phaseIndex=phases.indexOf(item.phase),p=item.phase,allocation=normalizedAllocations[phaseIndex][spec.key]||{};
         const values=[p.phase_code,p.phase_name,p.payment_terms||"",null,null];
+        set("D"+rowNumber,Number(p.duration_days)||null);
         team.forEach(member=>{const a=allocation[String(member.id)];values.push(a?(a.offsiteDays===""?"":Number(a.offsiteDays||0)):"",a?(a.onsiteDays===""?"":Number(a.onsiteDays||0)):"");});
         values.forEach((value,index)=>{if(index!==3&&index!==4)set(`${sheet.getColumn(index+1).letter}${rowNumber}`,value);});
         const hasAnyWorksheetAllocation=Object.values(allocation).some(a=>Number(a?.offsiteDays||0)!==0||Number(a?.onsiteDays||0)!==0);
@@ -848,7 +849,7 @@ async function exportPlanningManload(data) {
       const start=6+index*2;
       for(const row of [personTotal,loading])sheet.mergeCells(row,start,row,start+1);
     }
-    set(`B${totalDay}`,"Total Day");set(`D${totalDay}`,{formula:`SUM(D15:D${bodyLast})`});set(`E${totalDay}`,{formula:`SUM(E15:E${bodyLast})`});
+    set(`B${totalDay}`,"Total Day");set(`D${totalDay}`,{formula:`SUMIF(A15:A${bodyLast},"",D15:D${bodyLast})`,result:sections.reduce((sum,s)=>sum+Number(s.duration_days||0),0)});set(`E${totalDay}`,{formula:`SUM(E15:E${bodyLast})`});
     for(let index=0;index<allocationSlots;index++){const c=6+index*2,letter=sheet.getColumn(c).letter,right=sheet.getColumn(c+1).letter;set(`${letter}${totalDay}`,{formula:`SUM(${letter}15:${letter}${bodyLast})`});set(`${right}${totalDay}`,{formula:`SUM(${right}15:${right}${bodyLast})`});set(`${letter}${personTotal}`,{formula:`${letter}${totalDay}+${right}${totalDay}`});set(`${letter}${loading}`,{formula:`IFERROR(${letter}${personTotal}/$E$${totalDay},0)`});}
     set(`E${loading}`,{formula:`SUM(F${loading}:${lastColumnLetter}${loading})`});
     set(`B${loading}`,"% Man loading");
@@ -881,8 +882,15 @@ export async function parseManloadWorkbook(base64,{requireMatchingTeamLists=true
   const required=["(First Cert) M-Onsite","(First Cert) M-Offsite"];
   const sourceNames=workbook.worksheets.map(sheet=>sheet.name);
   const singleName="Manload Plan & Tracking";
-  if(workbook.worksheets.length===1&&[singleName,...required].includes(sourceNames[0]))required.splice(0,required.length,sourceNames[0]);
-  else if(workbook.worksheets.length!==2||required.some(name=>!sourceNames.includes(name)))throw new Error("Choose a single Manload Plan & Tracking sheet or the legacy workbook with both M-Onsite and M-Offsite sheets.");
+  const candidates=workbook.worksheets.filter(sheet=>
+    /^code$/i.test(sheet.getCell("A14").text.trim()) && /^description$/i.test(sheet.getCell("B14").text.trim()));
+  if(candidates.length===1)required.splice(0,required.length,candidates[0].name);
+  else if(candidates.length===2 && required.every(name=>candidates.some(sheet=>sheet.name===name))){ /* matched legacy pair */ }
+  else if(candidates.length===2 && candidates.filter(s=>/on[ -]?site/i.test(s.name)).length===1 && candidates.filter(s=>/off[ -]?site/i.test(s.name)).length===1){
+    const on=candidates.find(s=>/on[ -]?site/i.test(s.name)),off=candidates.find(s=>/off[ -]?site/i.test(s.name));
+    if(on===off)throw Error("Ambiguous Onsite/Offsite sheet names.");
+    required.splice(0,2,on.name,off.name);
+  }else throw Error("Select one Manload sheet or an Onsite/Offsite pair with CODE in A14 and DESCRIPTION in B14. Found: "+sourceNames.join(", "));
   const scalar=value=>{
     if(value&&typeof value==="object"&&"result" in value)value=value.result;
     else if(value&&typeof value==="object"&&(Object.hasOwn(value,"formula")||Object.hasOwn(value,"sharedFormula")))return "";
@@ -915,7 +923,7 @@ export async function parseManloadWorkbook(base64,{requireMatchingTeamLists=true
   for(const sheetName of required){
     const sheet=workbook.getWorksheet(sheetName);
     const labels={B2:"Customer Name:",B3:"Project code:",B4:"Date:",B5:"Project Name:",B6:"Service Name:",B7:"Scope of work",B8:"Security Consultant:",B9:"Revision:",B10:"Prepared by:",A14:"CODE",B14:"DESCRIPTION",C14:"PAYMENT TERMS",D14:"DURATION (DAY)",E14:"Manday",F12:"Quality and Other Standard Planned MD"};
-    for(const [address,expected] of Object.entries(labels))if(text(sheet.getCell(address).value).toUpperCase()!==expected.toUpperCase())throw new Error(`${sheetName} does not match the Manload template at ${address}.`);
+    for(const [address,expected] of Object.entries(labels))if(text(sheet.getCell(address).value).replace(/[\s:]+/g,"").toUpperCase()!==expected.replace(/[\s:]+/g,"").toUpperCase())throw new Error(`${sheetName} does not match the Manload template at ${address}.`);
     const team=[];let teamSlotCount=0;
     for(let slot=0;slot<50;slot++){
       const col=6+slot*2,offsiteHeading=text(sheet.getCell(14,col).value).toUpperCase(),onsiteHeading=text(sheet.getCell(14,col+1).value).toUpperCase();
@@ -963,7 +971,7 @@ export async function parseManloadWorkbook(base64,{requireMatchingTeamLists=true
       // A saved baseline Manday may exist before individual team-day splits are
       // entered. Preserve it rather than treating blank allocation cells as 0.
       const mandays=hasAllocations||hasMandayFormula?calculatedManday:number(mandayValue,`${sheetName} row ${rowNumber} Manday`);
-      current.tasks.push({code,description,paymentTerms,mandays,allocations});
+      current.tasks.push({code,description,paymentTerms,durationDays:durationRaw===""?0:number(durationRaw,"Task duration",{integer:true,max:5000}),mandays,allocations});
     }
     parsedSheets.push({
       name:sheetName,
@@ -979,8 +987,7 @@ export async function parseManloadWorkbook(base64,{requireMatchingTeamLists=true
       team,sections
     });
   }
-  const onsite=parsedSheets.find(sheet=>sheet.name==="(First Cert) M-Onsite")||parsedSheets.find(sheet=>sheet.name===singleName)||parsedSheets[0];
-  const offsite=parsedSheets.find(sheet=>sheet.name==="(First Cert) M-Offsite")||onsite;
+  const onsite=parsedSheets[0],offsite=parsedSheets[1]||onsite;
   const identityFields=["customer","projectCode","projectName","serviceName","securityConsultant","revision","preparedBy"];
   const sharedHeader={};
   const headerConflicts=[];
