@@ -574,7 +574,7 @@ app.use((req, _res, next) => {
   }
   next();
 });
-const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false, message: { error: "Too many failed sign-in attempts. For your security, please wait 15 minutes before trying again." } });
+const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, skipSuccessfulRequests: true, standardHeaders: true, legacyHeaders: false, message: { error: "Too many failed sign-in attempts. For your security, please wait 15 minutes before trying again." } });
 const stages = workflowOrder;
 const allPages = ["Dashboard", "Projects", ...stages.filter(page => page !== "Audit Plan" && page !== "CAR"), "Interview Questions", "AI Assistant"];
 const projectCreatorRoles = new Set(["admin", "manager"]);
