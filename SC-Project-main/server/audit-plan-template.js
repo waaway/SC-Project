@@ -24,7 +24,7 @@ const datesBetween=(a,b)=>{
 };
 export function auditPlanInputs(data){
  const plan=data.plan||{},brief=data.brief||{},team=data.team||[];
- const auditTasks=(data.phases||[]).filter(t=>/\b(?:internal[\s-]+audit(?:ing)?|ia)\b|ตรวจ(?:ประเมิน|สอบ)ภายใน/i.test(clean(t.phase_name)) && !/report|workshop|training|prepar|follow.up|corrective|รายงาน|อบรม/i.test(t.phase_name));
+ const auditTasks=(data.phases||[]).filter(t=>/\b(?:internal[\s-]+audit(?:ing)?|ia)\b|ตรวจ(?:ประเมิน|สอบ)ภายใน/i.test(clean(t.phase_name)) && !/report|workshop|training|prepar|follow.up|corrective|closing|close meeting|planning|audit plan\b|รายงาน|อบรม|ประชุมปิด/i.test(t.phase_name));
  const coded=auditTasks.filter(t=>clean(t.phase_code).toUpperCase()==="C2");
  const selected=coded.length===1?coded[0]:auditTasks.length===1?auditTasks[0]:null;
  const task=selected?planningTask(selected,team,planningWorksheet(plan.delivery_mode)):null;
@@ -115,9 +115,17 @@ export async function exportAuditPlanTemplate(data){
  function replace(n,from,to){for(const t of all(n,"t"))if(t.textContent.includes(from))t.textContent=t.textContent.split(from).join(to);}
  const plan=data.plan||{},brief=data.brief||{},project=data.project||{},client=data.client||{};
  const customer=plan.manload_customer_name||client.end_user||client.legal_name||project.client||unknown,code=plan.manload_project_code||project.project_code||project.id||unknown;
- const {dates,mode,assigned,task,explicit,conflict}=auditPlanInputs(data);
+ const draft=data.auditDraft||{};
+ const {dates,mode:savedMode,assigned:savedTeam,task,explicit,conflict}=auditPlanInputs(data);
+ const mode=draft.mode??savedMode;
+ const assigned=draft.auditors?.map((name,i)=>({name,role:i===0?"Lead Auditor":"Auditor"}))??savedTeam;
  const details=auditPlanDetails(data),dateText=auditDateRange(dates);
- const address=details.address||unknown;
+ if(draft.scope!==undefined)details.scope=draft.scope;
+ if(draft.departments!==undefined){
+   details.departments=draft.departments;
+   details.count=String(draft.departments.length||"");
+ }
+ const address=(draft.address??details.address)||unknown;
  const duration=dates.length?dates.length+(dates.length===1?" Day":" Days")+(mode===unknown?" (audit mode TBC)":" "+mode+" audit"):unknown;
  const values=[customer,address,code,"ISO/IEC 27001:2022 Information Security Management System (ISMS)",dateText,duration,"Internal Audit","1.0 (Draft)"];
  rows(b[5]).forEach((r,i)=>write(cells(r)[1],values[i]));

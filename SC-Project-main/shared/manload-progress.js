@@ -1,9 +1,10 @@
 export const manloadProgressStages = [
-  ["prepare", "Prepare the saved plan"],
-  ["scope", "Read the Scope of Work and TOR"],
-  ["estimate", "Estimate effort from the reference plan"],
+  ["prepare", "Check project and model"],
+  ["scope", "Analyze scope and classify service"],
+  ["history", "Find similar projects and workbooks"],
+  ["estimate", "Estimate each activity and validate effort"],
   ["team", "Match roles to Team Profiles"],
-  ["save", "Calculate and save the Manload"],
+  ["save", "Prepare preview for confirmation"],
 ];
 
 export async function readManloadProgress(response, onStage) {
@@ -21,7 +22,7 @@ export async function readManloadProgress(response, onStage) {
       for (const line of lines) {
         if (!line.trim()) continue;
         const event = JSON.parse(line);
-        if (event.type === "progress") onStage(event.stage);
+        if (event.type === "progress") onStage(event.stage,event.detail||"");
         if (event.type === "result") return event.data;
         if (event.type === "error") {
           const error = new Error(event.data.error);

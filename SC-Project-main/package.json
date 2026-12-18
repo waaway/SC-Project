@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "node server.js",
+    "compliance:mac": "../platform/.venv/bin/python -m uvicorn app.main:app --app-dir ../platform/backend --host 127.0.0.1 --port 8001",
+    "dev:mac": "concurrently -k npm:dev npm:compliance:mac",
     "build": "vite build",
     "test": "node --test tests/*.test.mjs",
     "preview": "NODE_ENV=production node server.js",

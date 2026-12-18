@@ -1,3 +1,5 @@
+import { exportReportTemplate } from "./audit-report-template.js";
+import { cleanIAClose } from "../shared/iaclose-standard.js";
 import { manloadProposal, exportManloadProposal } from "./manload-proposal.js";
 import { exportAuditPlanTemplate } from "./audit-plan-template.js";
 import { exportKickoffTemplate } from "./kickoff-template.js";
@@ -292,63 +294,13 @@ async function extractScannedPdfWithVision(buffer) {
     const { stdout } = await execFileAsync("swift", [scriptPath, pdfPath], { timeout: 180000, maxBuffer: 12 * 1024 * 1024, windowsHide: true });
     const parsed = JSON.parse(String(stdout || "{}"));
     const pages = Array.isArray(parsed.pages) ? parsed.pages : [];
-    const ranked = pages.map(item => {
-      const text = cleanText(item.text || "");
-      const score = [
-        [/ขอบเขต.{0,18}(?:งาน|ดำเนินงาน)|รายละเอียด.{0,18}ขอบเขต|scope of work/i, 12],
-        [/สิ่งส่งมอบ|ส่งมอบงาน|deliverables?|งวดที่|milestone|ระยะเวลา.{0,12}(?:ดำเนินงาน|โครงการ)|ระยะเวลาดำเนินการ|ภายในระยะเวลา|วันนับถัด/i, 9],
-        [/(?:^|\n)\s*[4๔][.．][๐-๙0-9]+|ข้อ\s*[4๔]\./i, 12],
-        [/project plan|kick.?off|risk assessment|risk treatment|gap analysis|training|internal audit|certification audit|statement of applicability|business continuity|\bsoa\b|ฝึกอบรม|ตรวจประเมิน|นโยบาย|การบริหารความเสี่ยง|แผนการจัดการ/i, 5],
-        [/ISO\s*\/?\s*IEC|ISO\s*27001|ISO\s*27701|มาตรฐาน|ระบบบริหาร/i, 2],
-        [/ผู้จัดการโครงการ|ผู้เชี่ยวชาญ|จำนวน.{0,10}คน|consultant|lead auditor|คุณวุฒิ|ประสบการณ์/i, 3],
-        [/คุณสมบัติผู้เสนอราคา|การยื่นข้อเสนอ|หลักประกัน|การเสนอราคา|ค่าปรับ/i, -5]
-      ].reduce((sum, [pattern, weight]) => sum + (pattern.test(text) ? weight : 0), 0);
-      return { page: Number(item.page) || 0, text, score };
-    }).filter(item => item.text.length >= 80 && item.score > 0).sort((a, b) => b.score - a.score || a.page - b.page);
-    const selected = [];
-    let characters = 0;
-    for (const item of ranked) {
-      const addition = item.text.length + 24;
-      if (characters + addition > 18500) continue;
-      selected.push(item);
-      characters += addition;
-    }
-    if (!selected.length) {
-      for (const item of pages.map(item => ({ page: Number(item.page) || 0, text: cleanText(item.text || "") })).filter(item => item.text.length >= 80)) {
-        if (characters + item.text.length + 24 > 18500) break;
-        selected.push(item); characters += item.text.length + 24;
-      }
-    }
-    selected.sort((a, b) => a.page - b.page);
-    const text = cleanText(selected.map(item => `[TOR page ${item.page}]\n${item.text}`).join("\n\n"));
-    return { text, status: text.length >= 800 ? "ocr_review_required" : "needs_manual_review", includedPages: selected.map(item => item.page), pageCount: Number(parsed.pageCount) || pages.length };
+    return { pages, pageCount: parsed.pageCount };
   } finally {
     await fs.promises.rm(tempDirectory, { recursive: true, force: true }).catch(() => {});
   }
 }
 
-export function selectRelevantTorPages(pages, maxCharacters = 18500) {
-  const ranked = (Array.isArray(pages) ? pages : []).map(item => {
-    const text = cleanText(item.text || "");
-    const score = [
-      [/ขอบเขต.{0,18}(?:งาน|ดำเนินงาน)|รายละเอียด.{0,18}ขอบเขต|scope of work/i, 12],
-      [/สิ่งส่งมอบ|ส่งมอบงาน|deliverables?|งวดที่|milestone|ระยะเวลา.{0,12}(?:ดำเนินงาน|โครงการ)|ระยะเวลาดำเนินการ|ภายในระยะเวลา|วันนับถัด/i, 9],
-      [/(?:^|\n)\s*[4๔][.．][๐-๙0-9]+|ข้อ\s*[4๔]\./i, 12],
-      [/project plan|kick.?off|risk assessment|risk treatment|gap analysis|training|internal audit|certification audit|statement of applicability|business continuity|\bsoa\b|ฝึกอบรม|ตรวจประเมิน|นโยบาย|การบริหารความเสี่ยง|แผนการจัดการ/i, 5],
-      [/ISO\s*\/?\s*IEC|ISO\s*27001|ISO\s*27701|มาตรฐาน|ระบบบริหาร/i, 2],
-      [/ผู้จัดการโครงการ|ผู้เชี่ยวชาญ|จำนวน.{0,10}คน|consultant|lead auditor|คุณวุฒิ|ประสบการณ์/i, 3],
-      [/คุณสมบัติผู้เสนอราคา|การยื่นข้อเสนอ|หลักประกัน|การเสนอราคา|ค่าปรับ/i, -5]
-    ].reduce((sum, [pattern, weight]) => sum + (pattern.test(text) ? weight : 0), 0);
-    return { page: Number(item.page) || 0, text, score };
-  }).filter(item => item.text.length >= 80 && item.score > 0).sort((a, b) => b.score - a.score || a.page - b.page);
-  const selected = []; let characters = 0;
-  for (const item of ranked) { const addition = item.text.length + 24; if (characters + addition > maxCharacters) continue; selected.push(item); characters += addition; }
-  if (!selected.length) for (const item of (Array.isArray(pages) ? pages : []).map(item => ({page:Number(item.page)||0,text:cleanText(item.text||"")})).filter(item=>item.text.length>=80)) { if(characters+item.text.length+24>maxCharacters) break; selected.push(item); characters+=item.text.length+24; }
-  selected.sort((a,b)=>a.page-b.page);
-  return { text: cleanText(selected.map(item=>`[TOR page ${item.page}]\n${item.text}`).join("\n\n")), includedPages: selected.map(item=>item.page) };
-}
-
-export async function extractImportedDocument(buffer, extension) {
+export async function extractImportedDocument(buffer, extension, {tor=false}={}) {
   if (extension === ".pdf") {
     if (buffer.subarray(0, 5).toString("ascii") !== "%PDF-") throw new Error("invalid_document");
     const parser = new PDFParse({ data: buffer, verbosity: 0 });
@@ -358,14 +310,26 @@ export async function extractImportedDocument(buffer, extension) {
       const text = cleanText(raw);
       const pages = Number(result.total || 0);
       const scanned = text.length < Math.max(100,pages*40);
-      if (!scanned) return { text, pages, scanned: false, extractionMethod: "pdf-text", ocrStatus: "not_needed", includedPages: [], truncated: raw.length > MAX_EXTRACTED_CHARACTERS };
-      try {
-        const ocr = await extractScannedPdfWithVision(buffer);
-        return { text: ocr.text, pages, scanned: true, extractionMethod: process.platform === "darwin" ? "apple-vision-thai" : "unavailable", ocrStatus: ocr.status, ocrPageCount: ocr.pageCount, includedPages: ocr.includedPages, warning: ocr.status === "ocr_review_required" ? "Thai OCR completed. Review the extracted TOR content before relying on the Manload estimate." : "The scanned TOR could not be read reliably. Add a manual Scope of Work summary before generating Manload.", truncated: false };
-      } catch (error) {
-        console.warn("Scanned TOR OCR failed:", error.message);
-        return { text: "", pages, scanned: true, extractionMethod: "unavailable", ocrStatus: "needs_manual_review", ocrPageCount: pages, includedPages: [], warning: "This PDF is scanned and automatic OCR was unavailable. Add a manual Scope of Work summary before generating Manload.", truncated: false };
+      if (!scanned && !tor) return { text, pages, scanned: false, extractionMethod: "pdf-text", ocrStatus: "not_needed", includedPages: [], truncated: raw.length > MAX_EXTRACTED_CHARACTERS };
+      const native = Array.from({length:pages},(_,i)=>String(result.pages?.[i]?.text||"").trim());
+      let vision = [];
+      if(native.some(t=>t.length<80)){
+        try { vision=(await extractScannedPdfWithVision(buffer)).pages||[]; }
+        catch(error){ console.warn("TOR OCR failed:",error.message); }
       }
+      const includedPages=[],missing=[];
+      const joined=native.map((t,i)=>{
+        const ocr=vision[i]?.text?.trim()||"";
+        const body=t.length<80 && ocr.length>t.length?ocr:t;
+        if(!body)missing.push(i+1);
+        else includedPages.push(i+1);
+        return "[TOR page "+(i+1)+"]\n"+body;
+      }).join("\n\n");
+      return {text:includedPages.length?cleanText(joined):"",pages,scanned, includedPages,
+        extractionMethod:vision.length?"apple-vision-thai":scanned?"unavailable":"pdf-text",
+        ocrStatus:missing.length?"needs_manual_review":vision.length?"ocr_review_required":"text_extracted",
+        warning:missing.length?"Unreadable or empty pages: "+missing.join(", "):vision.length?"Verify OCR against the source before confirming.":null,
+        truncated:joined.length>MAX_EXTRACTED_CHARACTERS};
     } finally {
       await parser.destroy().catch(() => {});
     }
@@ -656,6 +620,18 @@ async function exportCloseMeeting(fields, project) {
 
 export async function exportProjectDocument(type, fields, project, format) {
   if (projectDocumentTypes[type]?.importOnly || format !== projectDocumentTypes[type]?.format) throw new Error("unsupported_export_format");
+  if (type === "audit_report" && format === "docx") {
+    const labels = {
+      objective:"Project-specific audit objectives", scope:"Assessment scope", standard:"Assessment criteria",
+      method:"Audit methods and activities performed", auditDates:"Audit dates", locations:"Locations",
+      auditTeam:"Audit team", auditeeContact:"Auditee names and roles", references:"Audit Plan reference"
+    };
+    const lines = Object.entries(labels).filter(([key])=>fields[key]).map(([key,label])=>label+" — "+fields[key]);
+    const markdown = ["## Introduction","Organization — "+project.client,"Project — "+project.name,...lines,
+      "## 4 Audit findings",fields.findingDetails,"## 5 Summary",fields.findingsSummary,
+      "## Conclusion",fields.conclusion,fields.recommendations,fields.reviewerChecklist].filter(Boolean).join("\n");
+    return {buffer:await exportReportTemplate(markdown,project), mimeType:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",extension:"docx"};
+  }
   if (type === "car_form" && format === "xlsx") return { buffer: await exportCarForm(fields,project), mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", extension: "xlsx" };
   if (masterTemplateKeyByDocumentType[type] && format === "docx") return { buffer: await exportMasterTemplateDocx(type,fields,project), mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", extension: "docx" };
   if (format === "docx") return { buffer: await exportDocx(type, fields, project), mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", extension: "docx" };
@@ -874,23 +850,14 @@ async function exportPlanningManload(data) {
   return zip.generateAsync({type:"nodebuffer",compression:"DEFLATE"});
 }
 
-export async function parseManloadWorkbook(base64,{requireMatchingTeamLists=true}={}) {
+import { locateManloadTables, manloadMetadata } from "./manload-tables.js";
+
+export async function parseManloadWorkbook(base64,{requireMatchingTeamLists=true,sheetSelection}={}) {
   const encoded=String(base64||"").replace(/^data:.*?;base64,/,"");
   if(!encoded||encoded.length>18_000_000||!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))throw new Error("Choose a valid .xlsx file smaller than 13 MB.");
   const workbook=new ExcelJS.Workbook();
   try{await workbook.xlsx.load(Buffer.from(encoded,"base64"));}catch{throw new Error("This file could not be read as an Excel workbook.");}
-  const required=["(First Cert) M-Onsite","(First Cert) M-Offsite"];
-  const sourceNames=workbook.worksheets.map(sheet=>sheet.name);
-  const singleName="Manload Plan & Tracking";
-  const candidates=workbook.worksheets.filter(sheet=>
-    /^code$/i.test(sheet.getCell("A14").text.trim()) && /^description$/i.test(sheet.getCell("B14").text.trim()));
-  if(candidates.length===1)required.splice(0,required.length,candidates[0].name);
-  else if(candidates.length===2 && required.every(name=>candidates.some(sheet=>sheet.name===name))){ /* matched legacy pair */ }
-  else if(candidates.length===2 && candidates.filter(s=>/on[ -]?site/i.test(s.name)).length===1 && candidates.filter(s=>/off[ -]?site/i.test(s.name)).length===1){
-    const on=candidates.find(s=>/on[ -]?site/i.test(s.name)),off=candidates.find(s=>/off[ -]?site/i.test(s.name));
-    if(on===off)throw Error("Ambiguous Onsite/Offsite sheet names.");
-    required.splice(0,2,on.name,off.name);
-  }else throw Error("Select one Manload sheet or an Onsite/Offsite pair with CODE in A14 and DESCRIPTION in B14. Found: "+sourceNames.join(", "));
+  const tables=locateManloadTables(workbook,sheetSelection);
   const scalar=value=>{
     if(value&&typeof value==="object"&&"result" in value)value=value.result;
     else if(value&&typeof value==="object"&&(Object.hasOwn(value,"formula")||Object.hasOwn(value,"sharedFormula")))return "";
@@ -920,33 +887,38 @@ export async function parseManloadWorkbook(base64,{requireMatchingTeamLists=true
     throw new Error(`Could not read worksheet date “${string}”.`);
   };
   const parsedSheets=[];
-  for(const sheetName of required){
-    const sheet=workbook.getWorksheet(sheetName);
-    const labels={B2:"Customer Name:",B3:"Project code:",B4:"Date:",B5:"Project Name:",B6:"Service Name:",B7:"Scope of work",B8:"Security Consultant:",B9:"Revision:",B10:"Prepared by:",A14:"CODE",B14:"DESCRIPTION",C14:"PAYMENT TERMS",D14:"DURATION (DAY)",E14:"Manday",F12:"Quality and Other Standard Planned MD"};
-    for(const [address,expected] of Object.entries(labels))if(text(sheet.getCell(address).value).replace(/[\s:]+/g,"").toUpperCase()!==expected.replace(/[\s:]+/g,"").toUpperCase())throw new Error(`${sheetName} does not match the Manload template at ${address}.`);
+  for(const table of tables){
+    const {sheet,row:heading,col,quality}=table;
+    const sheetName=sheet.name,offset=col-1;
+    const metadata=manloadMetadata(table);
+    const teamCell=(relativeRow,column)=>sheet.getCell(quality.row+relativeRow,quality.col+column-6);
     const team=[];let teamSlotCount=0;
     for(let slot=0;slot<50;slot++){
-      const col=6+slot*2,offsiteHeading=text(sheet.getCell(14,col).value).toUpperCase(),onsiteHeading=text(sheet.getCell(14,col+1).value).toUpperCase();
+      const col=6+slot*2,offsiteHeading=text(sheet.getCell(heading,offset+col).value).toUpperCase(),onsiteHeading=text(sheet.getCell(heading,offset+col+1).value).toUpperCase();
       if(slot>=minimumManloadTeamSlots&&!offsiteHeading&&!onsiteHeading)break;
       const [expectedOffsite,expectedOnsite]=manloadAllocationHeadings(slot);
       if(offsiteHeading!==expectedOffsite||onsiteHeading!==expectedOnsite)throw new Error(`${sheetName} has an unexpected team allocation heading at columns ${col}-${col+1}.`);
       teamSlotCount++;
-      const name=bounded(sheet.getCell(11,col).value,`${sheetName} team name`,180).trim(),role=bounded(sheet.getCell(13,col).value,`${sheetName} team role`,180).trim();
+      const name=bounded(teamCell(-1,col).value,`${sheetName} team name`,180).trim(),role=bounded(teamCell(1,col).value,`${sheetName} team role`,180).trim();
       if(name||role||requireMatchingTeamLists)team.push({name,role,slot});
     }
     const allocationSlotCount=teamSlotCount,lastAllocationColumn=5+allocationSlotCount*2;
     let extraColumnValue=false;
-    sheet.eachRow((row,rowNumber)=>row.eachCell({includeEmpty:false},(cell,column)=>{if(column>lastAllocationColumn&&![1,11,12,13].includes(rowNumber)&&text(cell.value))extraColumnValue=true;}));
-    for(let column=lastAllocationColumn+1;column<=sheet.columnCount;column++){
-      const name=bounded(sheet.getCell(11,column).value,`${sheetName} team name`,180).trim(),role=bounded(sheet.getCell(13,column).value,`${sheetName} team role`,180).trim();
+    sheet.eachRow((row,rowNumber)=>{
+      if(rowNumber>=heading)row.eachCell((cell,column)=>{
+        if(column>offset+lastAllocationColumn&&text(cell.value))extraColumnValue=true;
+      });
+    });
+    for(let column=lastAllocationColumn+1;column<=sheet.columnCount-quality.col+6;column++){
+      const name=bounded(teamCell(-1,column).value,`${sheetName} team name`,180).trim(),role=bounded(teamCell(1,column).value,`${sheetName} team role`,180).trim();
       if(name||role)team.push({name,role,slot:teamSlotCount++});
     }
     if(extraColumnValue)throw new Error(`${sheetName} contains data outside its team allocation columns.`);
     const namedMembers=team.filter(member=>member.name.trim());
     if(new Set(namedMembers.map(member=>member.name.trim().replace(/\s+/g," ").toLocaleLowerCase())).size!==namedMembers.length)throw new Error(`${sheetName} contains duplicate team member names.`);
     const sections=[];let current=null;
-    for(let rowNumber=15;rowNumber<=sheet.rowCount;rowNumber++){
-      const row=sheet.getRow(rowNumber),code=bounded(row.getCell(1).value,`${sheetName} row ${rowNumber} Code`,24),description=bounded(row.getCell(2).value,`${sheetName} row ${rowNumber} Description`,240),paymentTerms=bounded(row.getCell(3).value,`${sheetName} row ${rowNumber} Payment Terms`,2000),durationRaw=scalar(row.getCell(4).value);
+    for(let rowNumber=heading+1;rowNumber<=sheet.rowCount;rowNumber++){
+      const row=sheet.getRow(rowNumber),code=bounded(row.getCell(offset+1).value,`${sheetName} row ${rowNumber} Code`,24),description=bounded(row.getCell(offset+2).value,`${sheetName} row ${rowNumber} Description`,240),paymentTerms=bounded(row.getCell(offset+3).value,`${sheetName} row ${rowNumber} Payment Terms`,2000),durationRaw=scalar(row.getCell(offset+4).value);
       if(description.trim().toLowerCase()==="total day"||description.trim().toLowerCase()==="% man loading")break;
       if(!code.trim()&&description.trim()&&durationRaw!==""&&Number.isFinite(Number(durationRaw))){
         current={name:bounded(description,`${sheetName} row ${rowNumber} Phase group name`,120),durationDays:number(durationRaw,`${sheetName} row ${rowNumber} duration`,{integer:true,max:5000}),tasks:[]};sections.push(current);continue;
@@ -955,16 +927,16 @@ export async function parseManloadWorkbook(base64,{requireMatchingTeamLists=true
       if(!current)throw new Error(`${sheetName} row ${rowNumber} has a task before the first Phase group.`);
       if(!code||!description)throw new Error(`${sheetName} row ${rowNumber} needs both Code and Description.`);
       const allocations={};
-      for(const member of team.filter(item=>item.slot<allocationSlotCount)){const col=6+member.slot*2,offsiteRaw=scalar(row.getCell(col).value),onsiteRaw=scalar(row.getCell(col+1).value),offsite=number(offsiteRaw,`${sheetName} row ${rowNumber} ${member.name||`team slot ${member.slot+1}`} OFFSITE`),onsite=number(onsiteRaw,`${sheetName} row ${rowNumber} ${member.name||`team slot ${member.slot+1}`} ONSITE`),allocationKey=member.name.trim()||`[Unnamed slot ${member.slot+1}]`;if(offsite!==0||onsite!==0||offsiteRaw!==""||onsiteRaw!=="")allocations[allocationKey]={offsiteDays:offsiteRaw===""?"":offsite,onsiteDays:onsiteRaw===""?"":onsite};}
+      for(const member of team.filter(item=>item.slot<allocationSlotCount)){const col=6+member.slot*2,offsiteRaw=scalar(row.getCell(offset+col).value),onsiteRaw=scalar(row.getCell(offset+col+1).value),offsite=number(offsiteRaw,`${sheetName} row ${rowNumber} ${member.name||`team slot ${member.slot+1}`} OFFSITE`),onsite=number(onsiteRaw,`${sheetName} row ${rowNumber} ${member.name||`team slot ${member.slot+1}`} ONSITE`),allocationKey=member.name.trim()||`[Unnamed slot ${member.slot+1}]`;if(offsite!==0||onsite!==0||offsiteRaw!==""||onsiteRaw!=="")allocations[allocationKey]={offsiteDays:offsiteRaw===""?"":offsite,onsiteDays:onsiteRaw===""?"":onsite};}
       for(let slot=0;slot<allocationSlotCount;slot++)if(!team.some(member=>member.slot===slot)){
-        const col=6+slot*2,offsiteRaw=scalar(row.getCell(col).value),onsiteRaw=scalar(row.getCell(col+1).value);
+        const col=6+slot*2,offsiteRaw=scalar(row.getCell(offset+col).value),onsiteRaw=scalar(row.getCell(offset+col+1).value);
         if([offsiteRaw,onsiteRaw].some(value=>value!==""&&!(Number.isFinite(Number(value))&&Number(value)===0))){
           const offsite=number(offsiteRaw,`${sheetName} row ${rowNumber} team slot ${slot+1} OFFSITE`),onsite=number(onsiteRaw,`${sheetName} row ${rowNumber} team slot ${slot+1} ONSITE`);
           allocations[`[Unnamed slot ${slot+1}]`] ={offsiteDays:offsiteRaw===""?"":offsite,onsiteDays:onsiteRaw===""?"":onsite};
           team.push({name:"",role:"",slot});
         }
       }
-      const calculatedManday=Object.values(allocations).reduce((sum,item)=>sum+Number(item.offsiteDays||0)+Number(item.onsiteDays||0),0),mandayCell=row.getCell(5).value,mandayValue=scalar(mandayCell),hasMandayFormula=Boolean(mandayCell&&typeof mandayCell==="object"&&(Object.hasOwn(mandayCell,"formula")||Object.hasOwn(mandayCell,"sharedFormula"))),hasAllocations=Object.keys(allocations).length>0;
+      const calculatedManday=Object.values(allocations).reduce((sum,item)=>sum+Number(item.offsiteDays||0)+Number(item.onsiteDays||0),0),mandayCell=row.getCell(offset+5).value,mandayValue=scalar(mandayCell),hasMandayFormula=Boolean(mandayCell&&typeof mandayCell==="object"&&(Object.hasOwn(mandayCell,"formula")||Object.hasOwn(mandayCell,"sharedFormula"))),hasAllocations=Object.keys(allocations).length>0;
       if(mandayValue!==""&&!Number.isFinite(Number(mandayValue)))throw new Error(`${sheetName} row ${rowNumber} Manday must be a calculated number.`);
       if(hasAllocations&&mandayValue!==""&&Math.abs(Number(mandayValue)-calculatedManday)>0.0001)throw new Error(`${sheetName} row ${rowNumber} Manday does not equal its team allocation total.`);
       if(mandayValue===""&&!hasMandayFormula&&calculatedManday>0)throw new Error(`${sheetName} row ${rowNumber} has allocated days but no Manday formula.`);
@@ -973,17 +945,18 @@ export async function parseManloadWorkbook(base64,{requireMatchingTeamLists=true
       const mandays=hasAllocations||hasMandayFormula?calculatedManday:number(mandayValue,`${sheetName} row ${rowNumber} Manday`);
       current.tasks.push({code,description,paymentTerms,durationDays:durationRaw===""?0:number(durationRaw,"Task duration",{integer:true,max:5000}),mandays,allocations});
     }
+    if(!sections.some(section=>section.tasks.length))throw Error(sheetName+" has no tasks to import.");
     parsedSheets.push({
       name:sheetName,
-      customer:bounded(sheet.getCell("C2").value,`${sheetName} Customer Name`,160),
-      projectCode:bounded(sheet.getCell("C3").value,`${sheetName} Project code`,80),
-      date:date(sheet.getCell("C4").value),
-      projectName:bounded(sheet.getCell("C5").value,`${sheetName} Project Name`,160),
-      serviceName:bounded(sheet.getCell("C6").value,`${sheetName} Service Name`,500),
-      scope:bounded(sheet.getCell("C7").value,`${sheetName} Scope of work`,5000),
-      securityConsultant:bounded(sheet.getCell("C8").value,`${sheetName} Security Consultant`,240),
-      revision:bounded(formattedText(sheet.getCell("C9")),`${sheetName} Revision`,40),
-      preparedBy:bounded(sheet.getCell("C10").value,`${sheetName} Prepared by`,180),
+      customer:bounded(metadata[0].value,`${sheetName} Customer Name`,160),
+      projectCode:bounded(metadata[1].value,`${sheetName} Project code`,80),
+      date:date(metadata[2].value),
+      projectName:bounded(metadata[3].value,`${sheetName} Project Name`,160),
+      serviceName:bounded(metadata[4].value,`${sheetName} Service Name`,500),
+      scope:bounded(metadata[5].value,`${sheetName} Scope of work`,5000),
+      securityConsultant:bounded(metadata[6].value,`${sheetName} Security Consultant`,240),
+      revision:bounded(formattedText(metadata[7]),`${sheetName} Revision`,40),
+      preparedBy:bounded(metadata[8].value,`${sheetName} Prepared by`,180),
       team,sections
     });
   }
@@ -1019,7 +992,7 @@ export async function parseManloadWorkbook(base64,{requireMatchingTeamLists=true
   if(new Set(codes).size!==codes.length)throw new Error("Task codes must be unique within the workbook.");
   const groupNames=onsite.sections.map(section=>section.name.trim().toLocaleLowerCase());
   if(new Set(groupNames).size!==groupNames.length)throw new Error("Phase group names must be unique across the two worksheets.");
-  return {projectIdentity:{customer:sharedHeader.customer,projectCode:sharedHeader.projectCode,projectName:sharedHeader.projectName},team:mergedTeam.sort((left,right)=>left.slot-right.slot).map(({name,role,slot,key})=>({name,role,slot,key})),header:{serviceName:sharedHeader.serviceName,revision:sharedHeader.revision,preparedBy:sharedHeader.preparedBy,securityConsultant:sharedHeader.securityConsultant},sheets:{onsite:{date:onsite.date,scope:onsite.scope,sections:onsite.sections},offsite:{date:offsite.date,scope:offsite.scope,sections:offsite.sections}}};
+  return {sources:tables.map(({sheet,row,col})=>({name:sheet.name,row,col})),projectIdentity:{customer:sharedHeader.customer,projectCode:sharedHeader.projectCode,projectName:sharedHeader.projectName},team:mergedTeam.sort((left,right)=>left.slot-right.slot).map(({name,role,slot,key})=>({name,role,slot,key})),header:{serviceName:sharedHeader.serviceName,revision:sharedHeader.revision,preparedBy:sharedHeader.preparedBy,securityConsultant:sharedHeader.securityConsultant},sheets:{onsite:{date:onsite.date,scope:onsite.scope,sections:onsite.sections},offsite:{date:offsite.date,scope:offsite.scope,sections:offsite.sections}}};
 }
 
 function parseIsoDate(value) { if(!/^\d{4}-\d{2}-\d{2}$/.test(String(value||"")))return null;const date=new Date(`${value}T00:00:00.000Z`);return Number.isNaN(date.valueOf())?null:date; }
@@ -1078,9 +1051,9 @@ function parseMarkdownDocument(markdown) {
     const line = raw.trim();
     if (!line) continue;
     const title = line.match(/^#{1,6}\s+(.+)$/);
-    if (title) { heading = title[1].replace(/[*_`]/g, ""); rows.push({ kind: "heading", text: heading }); continue; }
+    if (title) { heading = title[1].replace(/[*_`]/g, ""); rows.push({ kind: "heading", level: line.match(/^#+/)[0].length, text: heading }); continue; }
     if (/^\|?\s*:?-{2,}/.test(line)) continue;
-    if (line.includes("|") && line.replace(/[|\s]/g, "")) {
+    if (line.startsWith("|") && line.includes("|", 1) && line.replace(/[|\s]/g, "")) {
       const cells = line.replace(/^\|/, "").replace(/\|$/, "").split("|").map(cell => cell.trim().replace(/[*_`]/g, ""));
       rows.push({ kind: "table", cells });
       continue;
@@ -1092,29 +1065,39 @@ function parseMarkdownDocument(markdown) {
 }
 
 function createMarkdownDocx(markdown, title, project) {
+  const auditReport = /## 4 Audit findings/i.test(markdown);
+  function reviewRuns(text) {
+    const split = auditReport ? text.indexOf(" — ") : -1;
+    if (split >= 0) return [
+      new TextRun(text.slice(0,split+3)),
+      new TextRun({text:text.slice(split+3), highlight:"yellow"})
+    ];
+    return text.split(/(\[TO BE CONFIRMED\])/).filter(Boolean).map(value =>
+      new TextRun({text:value, ...(value==="[TO BE CONFIRMED]" ? {highlight:"yellow"} : {})}));
+  }
   const children = [
     new Paragraph({ text: title, heading: HeadingLevel.TITLE }),
     new Paragraph({ children: [new TextRun({ text: "DRAFT - Internal review required", bold: true, color: "9A5B00" })] }),
     new Paragraph({ text: `Project: ${project.name} (${project.id})` }),
     ...(project.client ? [new Paragraph({ text: `Client: ${project.client}` })] : [])
   ];
-  let tableHeaderAdded = false;
-  for (const row of parseMarkdownDocument(markdown)) {
+  const rows = parseMarkdownDocument(markdown);
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
     if (row.kind === "heading") {
-      tableHeaderAdded = false;
-      children.push(new Paragraph({ text: row.text, heading: HeadingLevel.HEADING_1 }));
+      children.push(new Paragraph({ text: row.text, heading: HeadingLevel["HEADING_" + row.level] }));
     } else if (row.kind === "item") {
-      children.push(new Paragraph({ text: row.text, bullet: { level: 0 } }));
+      children.push(new Paragraph({ children: reviewRuns(row.text), bullet: { level: 0 } }));
     } else if (row.kind === "table") {
-      const label = row.cells.join(" | ");
-      if (/^\s*[-:| ]+\s*$/.test(label)) continue;
-      children.push(new Paragraph({ text: `${tableHeaderAdded ? "" : "Table row: "}${label}`, indent: { left: 240 } }));
-      tableHeaderAdded = true;
+      const tableRows = [];
+      do {
+        tableRows.push(new TableRow({ children: rows[i].cells.map(text => new TableCell({children:[new Paragraph({text})]})) }));
+        i++;
+      } while (rows[i]?.kind === "table");
+      i--;
+      children.push(new Table({rows: tableRows}));
     } else {
-      const parts = row.text.split(/(\[TO BE CONFIRMED\])/);
-      children.push(new Paragraph({ children: parts.filter(Boolean).map(text => new TextRun(
-        text === "[TO BE CONFIRMED]" ? { text, highlight: "yellow" } : { text }
-      )) }));
+      children.push(new Paragraph({children:reviewRuns(row.text)}));
     }
   }
   children.push(new Paragraph({ text: "Review all project facts against the approved source records before issue." }));
@@ -1158,14 +1141,14 @@ function parseMarkdownSections(markdown) {
       sections.push(current);
     }
     if (/^\|?\s*:?-{2,}/.test(line)) continue;
-    if (line.includes("|") && line.replace(/[|\s]/g, "")) {
+    if (line.startsWith("|") && line.includes("|", 1) && line.replace(/[|\s]/g, "")) {
       const cells = line.replace(/^\|/, "").replace(/\|$/, "").split("|").map(cell => cell.trim().replace(/[*_`]/g, ""));
       current.tables.push(cells);
       continue;
     }
     const clean = line.replace(/^[-*+]\s+/, "").replace(/[*_`]/g, "").trim();
     current.lines.push(clean);
-    const kv = clean.match(/^(.+?)\s+[—:]\s+(.+)$/);
+    const kv = clean.match(/^(.+?)(?:\s*[—:]\s+|\s+-\s+)(.+)$/);
     if (kv) current.fields.set(kv[1].trim().toLowerCase(), kv[2].trim());
   }
   return sections;
@@ -1204,6 +1187,39 @@ function ecqBadgeColor(text) {
   return ECQ.dark;
 }
 
+async function highlightClosingData(buffer, sections) {
+  const values = new Set(["[TO BE CONFIRMED]", "[TO BE COMPLETED]", "TBC", "TBD"]);
+  for (const section of sections) {
+    for (const [key,value] of section.fields) {
+      if (/^(document code|organization|standard|date|framework|site address|region|engagement type|discrepancy|evidence|next step|prepared by|prepared date|controls awaiting review|0[1-4] (certification cycle|departments|primary storage|3rd parties))$/.test(key)) {
+        values.add(value);
+      }
+      if (/timeline/i.test(section.title)) values.add(value.split(" — ")[0]);
+    }
+    if (/clauses and annex/i.test(section.title)) {
+      for (const row of section.tables.slice(1)) for (const cell of row) values.add(cell);
+    }
+  }
+  const fields = [...values].filter(v=>v && v.length>1).sort((a,b)=>b.length-a.length);
+  const zip = await JSZip.loadAsync(buffer);
+  for (const slide of zip.file(/^ppt\/slides\/slide\d+\.xml$/)) {
+    const xml = await slide.async("string");
+    const highlighted = xml.replace(/<a:r>.*?<\/a:r>/gs, run => {
+      const text = decodeXml(run.match(/<a:t[^>]*>(.*?)<\/a:t>/s)?.[1] || "").trim();
+      if (!text || !fields.some(value=>text===value || (value.length>=4 && text.includes(value)))) return run;
+      // PowerPoint uses run-level highlighting. Keep text legible on dark slides.
+      return run.replace(/<a:rPr\b[^>]*>.*?<\/a:rPr>/s, props => {
+        const fill = '<a:solidFill><a:srgbClr val="172033"/></a:solidFill>';
+        const mark = '<a:highlight><a:srgbClr val="FFFF00"/></a:highlight>';
+        const dark = props.replace(/<a:solidFill>.*?<\/a:solidFill>/s,fill);
+        return dark.replace(/<a:latin\b|<\/a:rPr>/, tag=>mark+tag);
+      });
+    });
+    zip.file(slide.name,highlighted);
+  }
+  return zip.generateAsync({type:"nodebuffer",compression:"DEFLATE"});
+}
+
 async function createIAClosePptx(markdown, title, project) {
   const pptx = new pptxgen();
   pptx.layout = "LAYOUT_WIDE";
@@ -1230,11 +1246,25 @@ async function createIAClosePptx(markdown, title, project) {
       slide.addText(get("meeting", "CLOSING · MEETING"), { x: 0.8, y: 2.05, w: 6, h: 0.25, fontFace: "Aptos", fontSize: 10, bold: true, color: ECQ.muted, charSpacing: 2.5, margin: 0 });
       slide.addText([{ text: "Internal\n", options: { color: ECQ.black } }, { text: "Audit", options: { color: ECQ.red } }], { x: 0.8, y: 2.4, w: 6.4, h: 2.05, fontFace: "Aptos Display", fontSize: 56, bold: true, margin: 0 });
       slide.addShape(pptx.ShapeType.rect, { x: 0.8, y: 4.75, w: 5.4, h: 0.03, line: { color: "9CA3AF", transparency: 100 }, fill: { color: "9CA3AF" } });
-      slide.addText(orgName, { x: 0.8, y: 5.05, w: 6, h: 0.45, fontFace: "Aptos Display", fontSize: 22, bold: true, color: "1D4ED8", margin: 0, fit: "shrink" });
+      if (!project.clientLogo) slide.addText(orgName, { x: 0.8, y: 5.05, w: 6, h: 0.45, fontFace: "Aptos Display", fontSize: 22, bold: true, color: "1D4ED8", margin: 0, fit: "shrink" });
       slide.addText(stdLabel, { x: 0.8, y: 5.75, w: 6, h: 0.3, fontFace: "Aptos", fontSize: 11, color: ECQ.muted, charSpacing: 1.5, margin: 0 });
       slide.addShape(pptx.ShapeType.ellipse, { x: 7.9, y: 1.45, w: 4.5, h: 4.5, line: { color: ECQ.border, width: 1 }, fill: { color: ECQ.white, transparency: 100 } });
       slide.addShape(pptx.ShapeType.ellipse, { x: 8.6, y: 2.15, w: 3.1, h: 3.1, line: { color: ECQ.border, width: 1 }, fill: { color: ECQ.white, transparency: 100 } });
-      slide.addText([{ text: "e", options: { color: ECQ.red } }, { text: "c", options: { color: "9CA3AF" } }, { text: "q", options: { color: ECQ.dark } }], { x: 8.4, y: 3.0, w: 3.5, h: 1.3, fontFace: "Aptos Display", fontSize: 64, bold: true, align: "center", margin: 0 });
+      slide.addImage({
+        data: "data:image/png;base64," + fs.readFileSync(new URL("./iaclose-ecq.png", import.meta.url), "base64"),
+        x: 8.83, y: 3.166, w: 2.64, h: 2.64 * 169 / 418, altText: "E-CQ"
+      });
+      if (project.clientLogo) {
+        const image = Buffer.from(project.clientLogo, "base64");
+        const width = image.readUInt32BE(16);
+        const height = image.readUInt32BE(20);
+        const scale = Math.min(4.5 / width, 0.78 / height);
+        slide.addImage({
+          data: "data:image/png;base64," + project.clientLogo,
+          x: 0.8, y: 5.25 - height * scale / 2, w: width * scale, h: height * scale,
+          altText: "Client logo"
+        });
+      }
       continue;
     }
 
@@ -1307,7 +1337,7 @@ async function createIAClosePptx(markdown, title, project) {
       slide.addText(get("subtitle", ""), { x: 0.55, y: 1.85, w: 8.5, h: 0.8, fontFace: "Aptos", fontSize: 12.5, color: "E5E7EB", fit: "shrink", margin: 0 });
       const cards = sec.lines.filter(l => /^\d{2}\./.test(l)).slice(0, 3);
       cards.forEach((line, idx) => {
-        const m = line.match(/^(\d{2}\.)\s*(.+?)\s+[—:]\s+(.+)$/);
+        const m = line.match(/^(\d{2}\.)\s*(.+?)(?:\s*[—:]\s+|\s+-\s+)(.+)$/);
         const x = 0.55 + idx * 4.18;
         slide.addShape(pptx.ShapeType.rect, { x, y: 3.15, w: 3.9, h: 3.55, line: { color: ECQ.border, width: 1 }, fill: { color: ECQ.white } });
         slide.addShape(pptx.ShapeType.rect, { x, y: 3.15, w: 0.1, h: 3.55, line: { color: ECQ.red, transparency: 100 }, fill: { color: ECQ.red } });
@@ -1382,7 +1412,7 @@ async function createIAClosePptx(markdown, title, project) {
       const cards = sec.lines.filter(l => /^\d{2}\.?\s/.test(l));
       if (isMethods) {
         cards.slice(0, 5).forEach((line, idx) => {
-          const m = line.match(/^(\d{2}\.)\s*(.+?)\s+[—:]\s+(.+)$/);
+          const m = line.match(/^(\d{2}\.)\s*(.+?)(?:\s*[—:]\s+|\s+-\s+)(.+)$/);
           const x = 0.45 + idx * 2.52;
           slide.addShape(pptx.ShapeType.rect, { x, y: 2.75, w: 2.34, h: 3.7, line: { color: ECQ.border, width: 1 }, fill: { color: ECQ.white } });
           slide.addShape(pptx.ShapeType.rect, { x, y: 2.75, w: 2.34, h: 0.08, line: { color: ECQ.red, transparency: 100 }, fill: { color: ECQ.red } });
@@ -1392,7 +1422,7 @@ async function createIAClosePptx(markdown, title, project) {
         });
       } else {
         cards.slice(0, 8).forEach((line, idx) => {
-          const m = line.match(/^(\d{2})\s+(.+?)\s+[—:]\s+(.+)$/);
+          const m = line.match(/^(\d{2})\s+(.+?)(?:\s*[—:]\s+|\s+-\s+)(.+)$/);
           const col = idx % 4, row = Math.floor(idx / 4);
           const x = 0.55 + col * 3.12, y = 2.45 + row * 2.25;
           slide.addShape(pptx.ShapeType.rect, { x, y, w: 2.94, h: 2.05, line: { color: ECQ.border, width: 1 }, fill: { color: ECQ.white } });
@@ -1513,11 +1543,11 @@ async function createIAClosePptx(markdown, title, project) {
     }
   }
 
-  return pptx.write({ outputType: "nodebuffer" });
+  return highlightClosingData(await pptx.write({ outputType: "nodebuffer" }), sections);
 }
 
 async function createMarkdownPptx(markdown, title, project, fullPresentation = false) {
-  if (fullPresentation) return createIAClosePptx(markdown, title, project);
+  if (fullPresentation) return createIAClosePptx(cleanIAClose(markdown), title, project);
   const pptx = new pptxgen();
   pptx.layout = "LAYOUT_WIDE";
   pptx.author = "SC Control Center";
@@ -1555,7 +1585,7 @@ async function createMarkdownPptx(markdown, title, project, fullPresentation = f
 }
 
 export async function exportMarkdownProjectDocument(markdown, title, project, format, { fullPresentation = false } = {}) {
-  if (format === "docx") return { buffer: await createMarkdownDocx(markdown,title,project), mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", extension: "docx" };
+  if (format === "docx") return { buffer: await (project.auditReportTemplate || /## 4 Audit findings/i.test(markdown) ? exportReportTemplate(markdown,project) : createMarkdownDocx(markdown,title,project)), mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", extension: "docx" };
   if (format === "xlsx") return { buffer: await createMarkdownXlsx(markdown,title,project), mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", extension: "xlsx" };
   if (format === "pptx") return { buffer: await createMarkdownPptx(markdown,title,project,fullPresentation), mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation", extension: "pptx" };
   throw new Error("unsupported_export_format");

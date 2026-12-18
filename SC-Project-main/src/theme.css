@@ -457,3 +457,64 @@
 }
 :root[data-theme="light"] .kickoff-panel .is-ready svg {color:#137447}
 :root[data-theme="light"] .kickoff-panel .kickoff-primary-actions span {color:var(--text-muted)}
+
+.topbar .top-actions {flex-wrap:wrap;justify-content:flex-end}
+.topbar .font-picker {display:inline-flex;align-items:center;gap:5px;padding:0 8px;border:1px solid var(--border);border-radius:8px;color:var(--text);font-weight:600;font-size:14px;line-height:1.4}
+.font-picker select {background:transparent;color:inherit;border:0;min-height:36px;font:inherit;cursor:pointer}
+.font-picker option {background:var(--panel);color:var(--text)}
+@media(max-width:1000px){.topbar{flex-wrap:wrap;height:auto;gap:10px}.topbar .global-search{max-width:190px}}
+.planning-table.timeline-readable th {font-size:14px;letter-spacing:normal;color:var(--text)}
+.planning-table.timeline-readable td,.planning-table.timeline-readable td:first-child b {font-size:15px;line-height:1.5;color:var(--text)}
+.timeline-readable input[type=date],.audit-editor .audit-plan-input-grid :is(input,select,textarea) {
+  border:1px solid var(--border);background:var(--panel-soft);color:var(--text);
+  border-radius:7px;padding:9px 10px;font-family:inherit;font-size:15px;line-height:1.5
+}
+.timeline-readable input[type=date]{min-width:155px}
+.planning-help,.audit-editor .panel-heading p,.audit-editor .project-doc-actions button {font-size:14px;line-height:1.5}
+.audit-editor .panel-heading h3{font-size:20px}
+.audit-editor .audit-plan-input-grid{gap:16px;align-items:end;margin-block:16px}
+.audit-editor .audit-fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));align-items:start}
+.audit-editor .audit-wide{grid-column:1/-1}
+.audit-editor .audit-plan-input-grid label{display:grid;gap:6px;min-width:0;font-size:15px;font-weight:600;color:var(--text)}
+.audit-editor .audit-plan-input-grid :is(input,select,textarea){width:100%;min-width:0;font-weight:400}
+.audit-editor textarea{resize:vertical}
+.audit-editor small{font-size:13px;font-weight:400;color:var(--muted)}
+.audit-editor .project-doc-actions{margin-top:18px}
+
+/* Audit Report, Close Meeting (IACLOSE) & CAR */
+:root[data-theme="light"] .audit-success,
+:root[data-theme="light"] .planning-success { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
+:root[data-theme="light"] .finding-class.minor-nc { background: #fff7ed; border-color: #fed7aa; color: #c2410c; }
+:root[data-theme="light"] .finding-class.major-nc { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+:root[data-theme="light"] .report-reader { background: #ffffff; border-color: #e2e8f0; box-shadow: 0 1px 3px rgba(15, 23, 42, .05); }
+:root[data-theme="light"] .report-reader-header { border-color: #e2e8f0; }
+:root[data-theme="light"] .report-section-nav { background: #f8fafc; border-color: #e2e8f0; }
+:root[data-theme="light"] .report-section-nav button { color: #475569; }
+:root[data-theme="light"] .report-section-nav button:hover { background: #f1f5f9; color: #0f172a; }
+:root[data-theme="light"] .report-section-nav button[aria-current] { background: #fff1f2; border-color: #fecdd3; color: #be123c; box-shadow: inset 3px 0 #d71920; }
+:root[data-theme="light"] .report-table-wrap { border-color: #e2e8f0; background: #ffffff; }
+:root[data-theme="light"] .report-table thead th { background: #f8fafc; color: #475569; border-color: #e2e8f0; }
+:root[data-theme="light"] .report-table td { border-color: #f1f5f9; color: #1e293b; }
+:root[data-theme="light"] .iaclose-table-row-card,
+:root[data-theme="light"] .car-raw-details { background: #f8fafc; border-color: #e2e8f0; color: #334155; }
+:root[data-theme="light"] .car-ai-finding-box { background: #fffafa; border-color: #fecdd3; }
+:root[data-theme="light"] .report-version-picker select { background: #ffffff; border-color: #cbd5e1; color: #0f172a; }
+
+/* Audit Checklist (ComplianceAssessment & ClauseReview) */
+:root[data-theme="light"] :is(.clause-detail, .clause-navigation, .clause-requirement, .compliance-control, .compliance-answer-proposal, .compliance-mapping-preview label) {
+  background: #ffffff;
+  border-color: #e2e8f0;
+  color: #0f172a;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .03);
+}
+:root[data-theme="light"] .clause-sidebar { background: #ffffff; border-color: #e2e8f0; box-shadow: 0 1px 2px rgba(15, 23, 42, .03); }
+:root[data-theme="light"] .clause-sidebar button { color: #334155; }
+:root[data-theme="light"] .clause-sidebar button:hover { background: #f1f5f9; color: #0f172a; }
+:root[data-theme="light"] .clause-sidebar button[aria-current="true"] { background: #fff1f2; border-color: #fecdd3; color: #be123c; box-shadow: inset 3px 0 #d71920; }
+:root[data-theme="light"] :is(.clause-question, .note-coverage-review, .clause-add-form, .compliance-add-question) {
+  background: #f8fafc;
+  border-color: #e2e8f0;
+}
+:root[data-theme="light"] .clause-grade { background: #f1f5f9; border: 1px solid #e2e8f0; color: #334155; font-weight: 600; }
+:root[data-theme="light"] .compliance-page .compliance-filter { background: #ffffff; border-color: #cbd5e1; color: #475569; }
+:root[data-theme="light"] .compliance-page .audit-field > strong { background: #f8fafc; border-color: #e2e8f0; color: #1e293b; }

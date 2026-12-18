@@ -11,7 +11,7 @@ import ProjectIntakeWizard from "./ProjectIntakeWizard.jsx";
 import TeamProfileWorkspace from "./TeamProfileWorkspace.jsx";
 import { createRoot } from "react-dom/client";
 import {
-  Activity, ArrowUpRight, Bell, BookOpen, BriefcaseBusiness, CalendarDays, LogOut,
+  Activity, ArrowUpRight, BookOpen, BriefcaseBusiness, CalendarDays, LogOut,
   Check, ChevronDown, ChevronRight, ClipboardCheck, Clock3, FileCheck2,
   FileText, FolderKanban, LayoutDashboard, LockKeyhole, Menu, MessageSquareText,
   MoreHorizontal, Plus, Search, Settings2, ShieldCheck, Sparkles, Trash2, Users, ImagePlus, X, Zap, Eye, EyeOff, Bot, Send, Sun, Moon
@@ -80,13 +80,26 @@ function Sidebar({ active, navigate, mobileOpen, closeMobile, username, role, ro
   </>;
 }
 
-function Topbar({ title, subtitle, search, setSearch, onMobileMenu, onLogout, username, hasAvatar, avatarUpdatedAt, navigate, theme, onToggleTheme }) {
+function Topbar({ title, subtitle, onMobileMenu, onLogout, username, hasAvatar, avatarUpdatedAt, navigate, theme, onToggleTheme }) {
+  const preferenceKey="sc-font-size:"+username;
+  const [size,setSize]=useState(()=>{
+    try { return [100,110,125,150].find(n=>n===Number(localStorage.getItem(preferenceKey)))||110; }
+    catch { return 110; }
+  });
+  useEffect(()=>{
+    document.documentElement.style.setProperty("--sc-text-scale",String(size/100));
+    try { localStorage.setItem(preferenceKey,String(size)); } catch {}
+    return ()=>document.documentElement.style.removeProperty("--sc-text-scale");
+  },[size,preferenceKey]);
   return <header className="topbar">
     <button className="mobile-menu icon-button" onClick={onMobileMenu}><Menu size={20}/></button>
     <div className="page-title"><div className="breadcrumb">SC WORKSPACE <ChevronRight size={12}/> <span>{title.toUpperCase()}</span></div><h1>{title}</h1><p>{subtitle}</p></div>
     <div className="top-actions">
-      <label className="global-search"><Search size={15}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search projects..."/><kbd>⌘ K</kbd></label>
-      <button className="icon-button" aria-label="Notifications not configured" title="Notifications are not configured yet" disabled><Bell size={17}/></button>
+      <label className="font-picker" title="Text size">Aa
+        <select aria-label="Text size" value={size} onChange={e=>setSize(Number(e.target.value))}>
+          {[100,110,125,150].map(n=><option key={n} value={n}>{n}%</option>)}
+        </select>
+      </label>
       <button className="theme-toggle icon-button" onClick={onToggleTheme} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`} title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}><span className="theme-toggle-icon">{theme === "dark" ? <Sun size={16}/> : <Moon size={16}/>}</span><span className="theme-toggle-label">{theme === "dark" ? "Dark" : "Light"}</span></button>
       <div className="top-separator"/>
       <button className="icon-button" title="Sign out" aria-label="Sign out" onClick={onLogout}><LogOut size={16}/></button>
@@ -277,7 +290,7 @@ function AdminAccessPage({ currentUserId, role }) {
     try {
       const r = await fetch("/api/users", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username,password,role:roleToCreate})});
       const d = await r.json(); if (!r.ok) throw new Error(d.error || "Failed to create user.");
-      setUsername(""); setPassword(""); setNotice("Created account " + d.user.username + ". Please assign page and project access.");
+      setUsername(""); setPassword(""); setRoleToCreate("user"); setNotice("Created account " + d.user.username + (d.user.role==="user"?". Please assign page and project access.":"."));
       await load(); setSelectedId(String(d.user.id)); setSelectedRole(d.user.role); setPages([]); setProjectIds([]);
     } catch(e) { setError(e.message); }
   };
@@ -363,7 +376,7 @@ function AdminAccessPage({ currentUserId, role }) {
               [/[^A-Za-z0-9]/.test(password), "Contains a special character, e.g. ! @ # $ %"],
             ].map(([valid,label])=><div className={valid ? "password-rule valid" : "password-rule"} key={label}><span>{valid ? "✓" : "○"}</span>{label}</div>)}
           </div>
-          <label className="field">Role<select value={roleToCreate} onChange={e=>setRoleToCreate(e.target.value)}>{roleCatalog.filter(r=>r.slug!=="admin").map(r=><option key={r.slug} value={r.slug}>{r.name}</option>)}</select></label>
+          <label className="field">Role<select value={roleToCreate} onChange={e=>setRoleToCreate(e.target.value)}>{roleCatalog.filter(r=>r.slug!=="admin"||data.users.filter(u=>u.role==="admin").length<3).map(r=><option key={r.slug} value={r.slug}>{r.name}</option>)}</select></label>
           <button className="primary-button" type="submit"><Plus size={15}/> Create user</button>
         </form>
         <div className="admin-user-list"><div className="admin-user-list-heading"><h3>Accounts ({data.users.length})</h3>{selectedId && Number(selectedId) !== Number(currentUserId) && <button type="button" className="delete-user-button" onClick={deleteUser} disabled={deleting}><Trash2 size={14}/>{deleting ? "Deleting..." : "Delete User"}</button>}</div>{data.users.map(u=><button key={u.id} className={"admin-user-row "+(String(u.id)===String(selectedId)?"selected":"")} onClick={()=>chooseUser(String(u.id))}><span className="avatar avatar-mint">{u.username.slice(0,2).toUpperCase()}</span><span><b>{u.username}</b><small>{u.roleName || u.role} · ID {u.id}</small></span><ChevronRight size={15}/></button>)}</div>
@@ -374,7 +387,7 @@ function AdminAccessPage({ currentUserId, role }) {
       </section>}
       <section className="panel">
         <div className="panel-heading"><div><h3>Access permissions</h3><p>Select a user to manage access.</p></div></div>
-        {!selectedId ? <div className="empty-state">{isAdmin ? "Create or select an account first." : "No standard User accounts are available to manage yet."}</div> : data.users.find(u=>String(u.id)===String(selectedId))?.role === "admin" ? <div className="notice"><ShieldCheck size={18}/><div><b>Single Admin account</b><p>Admin has full access. The Admin role cannot be created, reassigned, or removed from this screen.</p></div></div> : data.users.find(u=>String(u.id)===String(selectedId))?.role === "manager" ? <><div className="notice"><ShieldCheck size={18}/><div><b>Manager access</b><p>Managers have access to all operational pages and projects plus Access Management. They cannot access Audit Logs or create accounts.</p></div></div>{isAdmin && <div className="admin-role-editor"><label className="field">Account role<select value={selectedRole} onChange={e=>setSelectedRole(e.target.value)}>{roleCatalog.filter(r=>r.slug!=="admin").map(r=><option key={r.slug} value={r.slug}>{r.name}</option>)}</select></label><button type="button" className="secondary-button" disabled={saving || selectedRole === data.users.find(u=>String(u.id)===String(selectedId))?.role} onClick={saveRole}>{saving ? "Saving..." : "Save role"}</button></div>}</> : data.users.find(u=>String(u.id)===String(selectedId))?.role !== "user" ? (() => {
+        {!selectedId ? <div className="empty-state">{isAdmin ? "Create or select an account first." : "No standard User accounts are available to manage yet."}</div> : data.users.find(u=>String(u.id)===String(selectedId))?.role === "admin" ? <div className="notice"><ShieldCheck size={18}/><div><b>Admin account</b><p>Up to three administrators can have full access. You cannot delete your own account or reassign an Admin role.</p></div></div> : data.users.find(u=>String(u.id)===String(selectedId))?.role === "manager" ? <><div className="notice"><ShieldCheck size={18}/><div><b>Manager access</b><p>Managers have access to all operational pages and projects plus Access Management. They cannot access Audit Logs or create accounts.</p></div></div>{isAdmin && <div className="admin-role-editor"><label className="field">Account role<select value={selectedRole} onChange={e=>setSelectedRole(e.target.value)}>{roleCatalog.filter(r=>r.slug!=="admin").map(r=><option key={r.slug} value={r.slug}>{r.name}</option>)}</select></label><button type="button" className="secondary-button" disabled={saving || selectedRole === data.users.find(u=>String(u.id)===String(selectedId))?.role} onClick={saveRole}>{saving ? "Saving..." : "Save role"}</button></div>}</> : data.users.find(u=>String(u.id)===String(selectedId))?.role !== "user" ? (() => {
           const selectedUser = data.users.find(u => String(u.id) === String(selectedId));
           const roleRecord = roleCatalog.find(r => r.slug === selectedUser?.role);
           const roleHasAllProjects = roleRecord?.permissions?.includes("projects:view");
@@ -608,7 +621,7 @@ function App({ user, onLogout, onUserUpdated, theme, onToggleTheme }) {
     } catch {}
   }, [active, user?.id, allowedPages.join("|")]);
   return <div className="app-shell"><Sidebar active={active} navigate={navigate} mobileOpen={mobileOpen} closeMobile={() => setMobileOpen(false)} username={user?.username} role={user?.role} roleName={user?.role_name} hasAvatar={user?.has_avatar} avatarUpdatedAt={user?.avatar_updated_at} allowedPages={allowedPages}/><main className="main-area">
-    <Topbar title={active === "Team Directory" ? "Team Profile" : active} subtitle={subtitle} search={search} setSearch={setSearch} navigate={navigate} onMobileMenu={() => setMobileOpen(true)} onLogout={onLogout} username={user?.username} hasAvatar={user?.has_avatar} avatarUpdatedAt={user?.avatar_updated_at} theme={theme} onToggleTheme={onToggleTheme}/>
+    <Topbar title={active === "Team Directory" ? "Team Profile" : active} subtitle={subtitle} navigate={navigate} onMobileMenu={() => setMobileOpen(true)} onLogout={onLogout} username={user?.username} hasAvatar={user?.has_avatar} avatarUpdatedAt={user?.avatar_updated_at} theme={theme} onToggleTheme={onToggleTheme}/>
     {dbError && <div className="db-warning"><LockKeyhole size={14}/>{dbError}</div>}
     <div className="content">
       {active === "My Profile" ? <MyProfilePage user={user} onUpdated={onUserUpdated}/> : active === "Settings" && (allowedPages.includes("Settings")) ? <AdminAccessPage currentUserId={user?.id} role={user?.role}/> : active === "Audit Logs" && user?.access?.pages?.includes("Audit Logs") ? <AuditLogPage /> : active === "AI Assistant" && allowedPages.includes("AI Assistant") ? <AIAssistantPage /> : active === "Team Directory" && allowedPages.includes("Team Profile") ? <TeamProfileWorkspace reportProfile={user.reportProfile} navigate={navigate} allowedPages={allowedPages}/> : active === "Dashboard" ? <>
@@ -625,7 +638,7 @@ function App({ user, onLogout, onUserUpdated, theme, onToggleTheme }) {
         <div className="welcome-row projects-welcome"><div><div className="eyebrow-line"><i/> ENGAGEMENT TRACKER</div><h2>Projects</h2><p>Manage engagements across the SC workflow.</p></div>{allowedPages.includes("Projects") && user?.access?.canCreateProjects && <button className="primary-button action-positive" onClick={() => setShowModal(true)}><Plus size={15}/> New project</button>}</div>
         <div className="stats-grid compact-stats"><StatCard label="Total projects" value={String(projects.length).padStart(2,"0")} change="All stages" note="in this workspace" icon={BriefcaseBusiness} tone="mint"/><StatCard label="In progress" value={String(projects.filter(p => p.status === "In progress").length).padStart(2,"0")} change="Active" note="currently underway" icon={Activity} tone="blue"/><StatCard label="In review" value={String(projects.filter(p => p.status === "Review").length).padStart(2,"0")} change="Attention" note="awaiting review" icon={Clock3} tone="amber" caution/><StatCard label="Planning" value={String(projects.filter(p => p.status === "Planning").length).padStart(2,"0")} change="Upcoming" note="not yet underway" icon={CalendarDays} tone="violet"/></div>
         <section className="panel all-projects"><div className="panel-heading"><div><h3>All engagements</h3><p>Search project name, client, ID or workflow stage.</p></div><label className="table-search"><Search size={14}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Filter projects"/></label></div><ProjectTable projects={visibleProjects} onOpen={setSelectedProject} onDelete={user?.role==="admin"?requestDeleteProject:undefined} loading={projectsLoading}/></section>
-      </> : active === "Manload" ? <PlanningWorkspace key="setup" {...projectWorkflowProps} mode="setup" reportProfile={user.reportProfile} userId={user?.id} userRole={user?.role}/> : active === "Proposal" ? <PlanningWorkspace key="proposal" {...projectWorkflowProps} mode="proposal" userId={user?.id} userRole={user?.role}/> : active === "Team Profile" && allowedPages.includes("Team Profile") ? <PlanningWorkspace key="team-profile-project" {...projectWorkflowProps} mode="team_profile" userId={user?.id} userRole={user?.role}/> : active === "Kick-off" ? <PlanningWorkspace key="kickoff" {...projectWorkflowProps} mode="kickoff" userId={user?.id} userRole={user?.role}/> : active === "Audit Report" && allowedPages.includes("Audit Report") ? <AuditWorkspace {...projectWorkflowProps} /> : active === "Audit Plan" ? <ProjectDocumentsWorkspace key="audit-plan" {...projectWorkflowProps} mode="audit_plan" userId={user?.id} userRole={user?.role}/> : active === "CAR" ? <ProjectDocumentsWorkspace key="car" {...projectWorkflowProps} mode="car" userId={user?.id} userRole={user?.role}/> : active === "Audit Checklist" && allowedPages.includes("Audit Checklist") ? <ComplianceAssessment projects={projects} {...projectWorkflowProps} /> : active === "Close Meeting" ? <ProjectDocumentsWorkspace key="close" {...projectWorkflowProps} mode="close" userId={user?.id} userRole={user?.role}/> : active === "Policy" ? <ProjectDocumentsWorkspace key="policy" {...projectWorkflowProps} mode="policy" userId={user?.id} userRole={user?.role}/> : <ModulePage name={active} />}
+      </> : active === "Manload" ? <PlanningWorkspace key="setup" {...projectWorkflowProps} mode="setup" reportProfile={user.reportProfile} userId={user?.id} userRole={user?.role}/> : active === "Proposal" ? <PlanningWorkspace key="proposal" {...projectWorkflowProps} mode="proposal" userId={user?.id} userRole={user?.role}/> : active === "Team Profile" && allowedPages.includes("Team Profile") ? <PlanningWorkspace key="team-profile-project" {...projectWorkflowProps} mode="team_profile" userId={user?.id} userRole={user?.role}/> : active === "Kick-off" ? <PlanningWorkspace key="kickoff" {...projectWorkflowProps} mode="kickoff" userId={user?.id} userRole={user?.role}/> : active === "Audit Report" && allowedPages.includes("Audit Report") ? <AuditWorkspace {...projectWorkflowProps} userRole={user.role} /> : active === "Audit Plan" ? <ProjectDocumentsWorkspace key="audit-plan" {...projectWorkflowProps} mode="audit_plan" userId={user?.id} userRole={user?.role}/> : active === "CAR" ? <ProjectDocumentsWorkspace key="car" {...projectWorkflowProps} mode="car" userId={user?.id} userRole={user?.role}/> : active === "Audit Checklist" && allowedPages.includes("Audit Checklist") ? <ComplianceAssessment projects={projects} {...projectWorkflowProps} /> : active === "Close Meeting" ? <ProjectDocumentsWorkspace key="close" {...projectWorkflowProps} mode="close" userId={user?.id} userRole={user?.role}/> : active === "Policy" ? <ProjectDocumentsWorkspace key="policy" {...projectWorkflowProps} mode="policy" userId={user?.id} userRole={user?.role}/> : <ModulePage name={active} />}
     </div>
     <footer className="app-footer"><span>SC CONTROL CENTER <b>·</b> UI PROTOTYPE 0.1.0</span><span><i/> Development environment <b>|</b> Built for internal use</span></footer>
   </main>

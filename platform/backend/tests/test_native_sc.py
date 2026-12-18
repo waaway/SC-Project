@@ -89,7 +89,9 @@ def test_current_grade_marks_questions_answers_and_scope_replace_samples(exporte
     assert wb['Annex 5-8']['X21'].value=='OFI' and wb['Annex 5-8']['W21'].value in ('',None)
     r=native_sc.source()[1]['7.5.2'];assert wb[r['sheet']][f'AB{r["row"]}'].value=='N'
     assert wb['Annex 5-8']['Z115'].value=='M'
-    assert wb['Annex 5-8']['AB21'].value=='=literal answer'
+    assert wb['Annex 5-8']['AB21'].value in ('', None)
+    with ZipFile(BytesIO(data)) as archive:
+        assert all(b'=literal answer' not in archive.read(path) for path in archive.namelist())
     assert wb['Annex 5-8']['AB21'].data_type!='f'
     assert wb['Annex 5-8']['AA115'].value=='Actual finding'
     assert 'NC-Major' not in wb['Annex 5-8']['AA115'].value
@@ -249,7 +251,8 @@ def test_answer_department_mapping_is_used_by_original_excel_export(setup,monkey
         _,data=main.assessment_workbook(assessment.id,db)
         wb=excel.read(data)
         assert wb['Annex 5-8']['AC21'].value=='IT / HR'
-        assert wb['Annex 5-8']['AB21'].value==changed['A.5.2']['text']
+        assert wb['Annex 5-8']['AB21'].value in ('', None)
+        assert changed['A.5.2']['text'] not in wb['Annex 5-8']['AC21'].value
         wb.close()
     engine.dispose()
 
@@ -323,3 +326,23 @@ def test_interviewee_round_trip_by_clause_and_annex(setup):
     assert 'QA Contact Two' in wb['Annex 5-8']['AC21'].value
     wb.close()
     assert native_sc.import_answers(data,c,v,a,data)==a
+
+
+def test_import_people_preserves_private_notes_and_ignores_unchanged_departments(setup, exported):
+    _, controls, mapping, _, _, manifest = setup
+    data, original, _ = exported
+    changed = edit(data, 'Clause 4-10', 'AF20', 'Ops contact')
+    changed = edit(changed, 'Annex 5-8', 'AC21', 'HR contact')
+    people = {}
+    answers = excel.import_answers(changed, mapping, controls, manifest, original,
+                                   expected_export=data, imported_interviewees=people)
+    assert answers == original
+    assert people == {'4.1': 'Ops contact', 'A.5.2': 'HR contact'}
+
+
+def test_annex_result_cannot_become_note(setup, exported):
+    _, controls, mapping, _, _, manifest = setup
+    data, original, _ = exported
+    changed = edit(data, 'Annex 5-8', 'AA21', 'Changed finding')
+    with pytest.raises(ValueError, match='Annex 5-8!AA21'):
+        excel.import_answers(changed, mapping, controls, manifest, original, expected_export=data)
